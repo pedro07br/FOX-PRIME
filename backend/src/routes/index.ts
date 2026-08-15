@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from './auth.routes';
+import carteiraRoutes from './carteira.routes';
 import clienteRoutes from './cliente.routes';
 import dashboardRoutes from './dashboard.routes';
 import documentoRoutes from './documento.routes';
@@ -14,6 +15,7 @@ import usuarioRoutes from './usuario.routes';
 const router = Router();
 
 router.use('/auth', authRoutes);
+router.use('/carteiras', carteiraRoutes);
 router.use('/clientes', clienteRoutes);
 router.use('/documentos', documentoRoutes);
 router.use('/emprestimos', emprestimoRoutes);

@@ -3,7 +3,10 @@ import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import {
   calcularDiasAtraso,
+  calcularEncargoHora,
+  calcularHorasAtraso,
   calcularJurosAtraso,
+  round2,
 } from '../services/calculo.service';
 import {
   criarNotificacao,
@@ -16,9 +19,16 @@ import { recalcularClassificacaoClientes } from '../services/classificacaoClient
  * Job de verificacao automatica de vencimentos (Controle de Pagamentos e Alertas).
  *
  * A cada execucao:
- * 1. Para parcelas PENDENTE/PARCIAL cujo horario limite ja passou, marca como
- *    ATRASADO, recalcula juros/multa de atraso e dispara uma notificacao
- *    "Pagamento não registrado" (uma unica vez por parcela).
+ * 1. Para parcelas PENDENTE/PARCIAL/ATRASADO, recalcula os encargos em duas
+ *    camadas (ver calculo.service.ts):
+ *    a) Multa por hora, do horário-limite até meia-noite do PRÓPRIO dia do
+ *       vencimento — a parcela continua PENDENTE/PARCIAL nessa janela, só
+ *       acumulando o valor por hora (se o pacote/empréstimo tiver essa
+ *       camada configurada).
+ *    b) A partir de meia-noite (1º dia de atraso "de verdade"), marca como
+ *       ATRASADO, soma multa fixa + juros de mora por dia (por cima do que
+ *       já tiver acumulado na camada de hora) e dispara a notificação
+ *       "Pagamento não registrado" (uma unica vez por parcela).
  * 2. Para parcelas PENDENTE que vencem hoje, dispara um lembrete de
  *    "vencimento proximo" (uma unica vez por parcela).
  *
@@ -55,20 +65,46 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
   });
 
   for (const parcela of parcelasPendentesOuParciais) {
-    const diasAtraso = calcularDiasAtraso(parcela.dataVencimento, parcela.horaLimite, agora);
+    const horasAtraso = calcularHorasAtraso(parcela.dataVencimento, parcela.horaLimite, agora);
+    const diasAtraso = calcularDiasAtraso(parcela.dataVencimento, agora);
 
-    if (diasAtraso <= 0) continue; // ainda dentro do prazo
+    if (diasAtraso <= 0 && horasAtraso <= 0) continue; // ainda dentro do prazo
 
     const valorOriginal = Number(parcela.valorPrevisto);
     const saldoDevedor = valorOriginal - Number(parcela.valorPago);
 
-    const { jurosTotal, valorAtualizado } = calcularJurosAtraso({
-      valorOriginal,
+    // Camada 1: multa por hora, congelada assim que passa de meia-noite
+    // (calcularHorasAtraso já limita a janela até lá).
+    const { encargoHora } = calcularEncargoHora({
       saldoDevedor,
-      diasAtraso,
-      multaAtrasoPercentual: Number(parcela.emprestimo.multaAtrasoPercentual),
-      jurosAtrasoDiaPercentual: Number(parcela.emprestimo.jurosAtrasoDiaPercentual),
+      horasAtraso,
+      tipo: parcela.emprestimo.multaHoraAtrasoTipo,
+      valor: Number(parcela.emprestimo.multaHoraAtrasoValor),
+      limiteVezes: parcela.emprestimo.multaHoraAtrasoLimiteVezes,
     });
+
+    // Camada 2: multa fixa + juros de mora por dia, só a partir do 1º dia
+    // de atraso (diasAtraso > 0, ou seja, já passou meia-noite).
+    const { jurosTotal: jurosTotalDia } =
+      diasAtraso > 0
+        ? calcularJurosAtraso({
+            valorOriginal,
+            saldoDevedor,
+            diasAtraso,
+            multaAtrasoPercentual: Number(parcela.emprestimo.multaAtrasoPercentual),
+            jurosAtrasoDiaPercentual: Number(parcela.emprestimo.jurosAtrasoDiaPercentual),
+          })
+        : { jurosTotal: 0 };
+
+    const jurosTotal = round2(encargoHora + jurosTotalDia);
+    const valorAtualizado = round2(valorOriginal + jurosTotal);
+
+    // Só vira ATRASADO a partir do 1º dia de atraso (depois de meia-noite).
+    // Nas horas entre o horário-limite e meia-noite do próprio dia do
+    // vencimento, a parcela continua PENDENTE (ou PARCIAL) — só acumulando a
+    // multa por hora, sem entrar no "modo cobrança" de fato ainda.
+    const novoStatus: typeof parcela.status =
+      diasAtraso > 0 ? (parcela.status === 'PARCIAL' ? 'PARCIAL' : 'ATRASADO') : parcela.status;
 
     // updateMany com guarda de status (em vez de update por id) evita que o
     // job sobrescreva uma parcela que acabou de ser paga por um operador
@@ -77,7 +113,8 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
     const { count } = await prisma.parcela.updateMany({
       where: { id: parcela.id, status: { in: ['PENDENTE', 'PARCIAL', 'ATRASADO'] } },
       data: {
-        status: parcela.status === 'PARCIAL' ? 'PARCIAL' : 'ATRASADO',
+        status: novoStatus,
+        horasAtraso,
         diasAtraso,
         jurosAtraso: jurosTotal,
         valorAtualizado,
@@ -86,22 +123,27 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
 
     if (count === 0) continue; // pagamento chegou entre a leitura e a escrita — nada a fazer
 
-    contadorAtrasadas++;
-    clientesParaReclassificar.add(parcela.emprestimo.clienteId);
+    // A partir daqui, só o que já virou ATRASADO de fato (1º dia+) entra na
+    // contagem/reclassificação/notificação — a janela de horas do mesmo dia
+    // é só acúmulo de valor, ainda não é "cobrança" pra esses efeitos.
+    if (diasAtraso > 0) {
+      contadorAtrasadas++;
+      clientesParaReclassificar.add(parcela.emprestimo.clienteId);
 
-    if (!parcela.notificacaoAtrasoEnviada) {
-      await criarNotificacao({
-        tipo: 'PAGAMENTO_NAO_REGISTRADO',
-        clienteId: parcela.emprestimo.clienteId,
-        emprestimoId: parcela.emprestimoId,
-        parcelaId: parcela.id,
-        mensagem: mensagemPagamentoNaoRegistrado(parcela.emprestimo.cliente.nomeCompleto, parcela.horaLimite),
-      });
+      if (!parcela.notificacaoAtrasoEnviada) {
+        await criarNotificacao({
+          tipo: 'PAGAMENTO_NAO_REGISTRADO',
+          clienteId: parcela.emprestimo.clienteId,
+          emprestimoId: parcela.emprestimoId,
+          parcelaId: parcela.id,
+          mensagem: mensagemPagamentoNaoRegistrado(parcela.emprestimo.cliente.nomeCompleto, parcela.horaLimite),
+        });
 
-      await prisma.parcela.update({
-        where: { id: parcela.id },
-        data: { notificacaoAtrasoEnviada: true },
-      });
+        await prisma.parcela.update({
+          where: { id: parcela.id },
+          data: { notificacaoAtrasoEnviada: true },
+        });
+      }
     }
   }
 

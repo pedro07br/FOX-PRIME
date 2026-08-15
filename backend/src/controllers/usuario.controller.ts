@@ -10,16 +10,31 @@ const usuarioSchema = z.object({
   nome: z.string().min(2),
   email: z.string().email(),
   senha: z.string().min(8, 'A senha deve ter pelo menos 8 caracteres.'),
-  role: z.enum(['ADMIN', 'OPERADOR']).default('OPERADOR'),
+  role: z.enum(['ADMIN', 'OPERADOR', 'LIBERACAO']).default('OPERADOR'),
+  // Só tem efeito para OPERADOR — ver Usuario.carteiraId no schema e o
+  // tratamento abaixo (ADMIN e LIBERACAO nunca gravam carteira, mesmo se vier
+  // no corpo — ambos enxergam todas as carteiras).
+  carteiraId: z.string().nullable().optional(),
 });
 
 function descriptografarUsuario<T extends { email: string }>(usuario: T) {
   return { ...usuario, email: descriptografar(usuario.email) };
 }
 
+const SELECT_USUARIO = {
+  id: true,
+  nome: true,
+  email: true,
+  role: true,
+  ativo: true,
+  createdAt: true,
+  carteiraId: true,
+  carteira: { select: { id: true, nome: true } },
+} as const;
+
 export async function listarUsuarios(_req: Request, res: Response) {
   const usuarios = await prisma.usuario.findMany({
-    select: { id: true, nome: true, email: true, role: true, ativo: true, createdAt: true },
+    select: SELECT_USUARIO,
     orderBy: { nome: 'asc' },
   });
   res.json(usuarios.map(descriptografarUsuario));
@@ -38,8 +53,9 @@ export async function criarUsuario(req: Request, res: Response) {
       emailHash: hashParaBusca(emailNormalizado),
       senhaHash,
       role: dados.role,
+      carteiraId: dados.role !== 'OPERADOR' ? null : (dados.carteiraId ?? null),
     },
-    select: { id: true, nome: true, email: true, role: true, ativo: true },
+    select: SELECT_USUARIO,
   });
 
   await registrarLog({
@@ -54,9 +70,10 @@ export async function criarUsuario(req: Request, res: Response) {
 
 const atualizarSchema = z.object({
   nome: z.string().min(2).optional(),
-  role: z.enum(['ADMIN', 'OPERADOR']).optional(),
+  role: z.enum(['ADMIN', 'OPERADOR', 'LIBERACAO']).optional(),
   ativo: z.boolean().optional(),
   senha: z.string().min(8, 'A senha deve ter pelo menos 8 caracteres.').optional(),
+  carteiraId: z.string().nullable().optional(),
 });
 
 /**
@@ -67,7 +84,7 @@ const atualizarSchema = z.object({
  */
 async function verificarNaoRemoveUltimoAdmin(
   usuarioAlvo: { id: string; role: string; ativo: boolean },
-  dados: { role?: 'ADMIN' | 'OPERADOR'; ativo?: boolean },
+  dados: { role?: 'ADMIN' | 'OPERADOR' | 'LIBERACAO'; ativo?: boolean },
 ) {
   const eraAdminAtivo = usuarioAlvo.role === 'ADMIN' && usuarioAlvo.ativo;
   if (!eraAdminAtivo) return;
@@ -101,8 +118,13 @@ export async function atualizarUsuario(req: Request, res: Response) {
       role: dados.role,
       ativo: dados.ativo,
       senhaHash,
+      // ADMIN e LIBERACAO nunca ficam com carteiraId gravado (limpa se a
+      // mudança de role for pra um dos dois agora); OPERADOR só grava se vier
+      // no corpo — sem isso, `undefined` faz o Prisma simplesmente não tocar
+      // a coluna, mantendo a carteira atual.
+      carteiraId: dados.role !== undefined && dados.role !== 'OPERADOR' ? null : dados.carteiraId,
     },
-    select: { id: true, nome: true, email: true, role: true, ativo: true },
+    select: SELECT_USUARIO,
   });
 
   await registrarLog({

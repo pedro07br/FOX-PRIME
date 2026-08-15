@@ -15,6 +15,7 @@ import {
 } from '../services/classificacaoCliente.service';
 import { apenasDigitos } from '../utils/crypto';
 import { validarCPF } from '../utils/validators';
+import { carteiraParaNovoCliente, dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
 
 const clienteSchema = z.object({
   nomeCompleto: z.string().min(3),
@@ -34,6 +35,10 @@ const clienteSchema = z.object({
   profissao: z.string().optional(),
   renda: z.coerce.number().optional(),
   observacoes: z.string().optional(),
+  // Só tem efeito de verdade pra ADMIN (ver carteiraParaNovoCliente) — um
+  // OPERADOR pode até mandar esse campo, mas o servidor ignora e usa a
+  // carteira dele mesmo, sempre.
+  carteiraId: z.string().nullable().optional(),
 });
 
 /**
@@ -81,6 +86,9 @@ export async function listarClientes(req: Request, res: Response) {
       ],
     });
   }
+  // Operador só vê a própria carteira; admin vê tudo (ou filtra por
+  // ?carteiraId= se quiser uma carteira específica). Ver escopoCarteira.ts.
+  andConditions.push(escopoCarteiraCliente(req));
 
   const where = andConditions.length > 0 ? { AND: andConditions } : {};
 
@@ -90,6 +98,7 @@ export async function listarClientes(req: Request, res: Response) {
       orderBy: { nomeCompleto: 'asc' },
       skip: (pagina - 1) * tamanhoPagina,
       take: tamanhoPagina,
+      include: { carteira: { select: { id: true, nome: true } } },
     }),
     prisma.cliente.count({ where }),
   ]);
@@ -111,10 +120,15 @@ export async function obterCliente(req: Request, res: Response) {
     include: {
       documentos: { orderBy: { createdAt: 'desc' } },
       emprestimos: { orderBy: { createdAt: 'desc' } },
+      carteira: { select: { id: true, nome: true } },
     },
   });
 
   if (!cliente) throw new NotFoundError('Cliente');
+  // Não usa ForbiddenError aqui de propósito: se responder "proibido" em vez
+  // de "não encontrado", confirma pra quem não tem acesso que aquele id
+  // existe (útil pra enumerar clientes de outras carteiras por tentativa).
+  if (!dentroDaCarteira(req, cliente.carteiraId)) throw new NotFoundError('Cliente');
 
   const parcelas = await prisma.parcela.findMany({
     where: { emprestimo: { clienteId: cliente.id } },
@@ -149,7 +163,11 @@ export async function obterCliente(req: Request, res: Response) {
 export async function criarCliente(req: Request, res: Response) {
   const dados = clienteSchema.parse(req.body);
 
-  const paraSalvar = prepararClienteParaSalvar({ ...dados, email: dados.email || null });
+  // OPERADOR só cadastra na própria carteira, sempre — o campo do corpo da
+  // requisição (se vier) é ignorado nesse caso. ADMIN escolhe livremente.
+  const carteiraId = carteiraParaNovoCliente(req, dados.carteiraId);
+
+  const paraSalvar = prepararClienteParaSalvar({ ...dados, email: dados.email || null, carteiraId });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cliente = await prisma.cliente.create({ data: paraSalvar as any });
@@ -169,6 +187,13 @@ export async function atualizarCliente(req: Request, res: Response) {
 
   const clienteExistente = await prisma.cliente.findUnique({ where: { id: req.params.id } });
   if (!clienteExistente) throw new NotFoundError('Cliente');
+  if (!dentroDaCarteira(req, clienteExistente.carteiraId)) throw new NotFoundError('Cliente');
+
+  // Só ADMIN pode mudar a carteira de um cliente — um OPERADOR editando um
+  // cliente da própria carteira não pode "transferir" ele pra outra.
+  if (req.usuario?.role !== 'ADMIN') {
+    delete dados.carteiraId;
+  }
 
   const paraSalvar = prepararClienteParaSalvar(dados);
 

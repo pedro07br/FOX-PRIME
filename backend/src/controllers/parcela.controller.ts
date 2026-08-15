@@ -4,6 +4,7 @@ import { prisma } from '../config/prisma';
 import { AppError, NotFoundError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
 import { descriptografarCliente } from '../services/clienteCripto.service';
+import { dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
 
 export async function listarParcelas(req: Request, res: Response) {
   const { status, emprestimoId, clienteId } = req.query;
@@ -11,7 +12,20 @@ export async function listarParcelas(req: Request, res: Response) {
   const where: Record<string, unknown> = {};
   if (status) where.status = status;
   if (emprestimoId) where.emprestimoId = emprestimoId;
-  if (clienteId) where.emprestimo = { clienteId: String(clienteId) };
+
+  // Operador só vê parcelas de clientes da própria carteira; admin vê tudo
+  // (ou filtra por ?carteiraId=). Ver escopoCarteira.ts.
+  // Importante: escopo filtra Cliente.carteiraId, e Parcela.emprestimo não
+  // tem carteiraId próprio — por isso vai aninhado em "cliente", não solto
+  // junto de clienteId (que aí sim é campo direto de Emprestimo).
+  const escopo = escopoCarteiraCliente(req);
+  const filtroEmprestimo: Record<string, unknown> = {
+    ...(clienteId ? { clienteId: String(clienteId) } : {}),
+    ...(Object.keys(escopo).length > 0 ? { cliente: escopo } : {}),
+  };
+  if (Object.keys(filtroEmprestimo).length > 0) {
+    where.emprestimo = filtroEmprestimo;
+  }
 
   const parcelas = await prisma.parcela.findMany({
     where,
@@ -29,9 +43,11 @@ export async function listarParcelas(req: Request, res: Response) {
   res.json(parcelasDecifradas);
 }
 
-export async function listarParcelasAtrasadas(_req: Request, res: Response) {
+export async function listarParcelasAtrasadas(req: Request, res: Response) {
+  const escopo = escopoCarteiraCliente(req);
+
   const parcelas = await prisma.parcela.findMany({
-    where: { status: 'ATRASADO' },
+    where: { status: 'ATRASADO', ...(Object.keys(escopo).length > 0 ? { emprestimo: { cliente: escopo } } : {}) },
     include: {
       emprestimo: {
         include: { cliente: { select: { id: true, nomeCompleto: true, cpf: true, telefone: true } } },
@@ -59,6 +75,7 @@ export async function obterParcela(req: Request, res: Response) {
   });
 
   if (!parcela) throw new NotFoundError('Parcela');
+  if (!dentroDaCarteira(req, parcela.emprestimo.cliente.carteiraId)) throw new NotFoundError('Parcela');
 
   res.json({
     ...parcela,

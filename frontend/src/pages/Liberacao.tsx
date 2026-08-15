@@ -35,19 +35,19 @@ export default function Liberacao() {
       />
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <p className="text-xs text-gray-500">Pendentes de liberação</p>
-          <p className="text-2xl font-semibold text-amber-600">{emprestimos.length}</p>
+        <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
+          <p className="text-xs text-gray-500 dark:text-gray-400">Pendentes de liberação</p>
+          <p className="text-2xl font-semibold text-amber-600 dark:text-amber-400">{emprestimos.length}</p>
         </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <p className="text-xs text-gray-500">Valor total pendente</p>
-          <p className="text-2xl font-semibold text-gray-900">{formatMoeda(totalPendente)}</p>
+        <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
+          <p className="text-xs text-gray-500 dark:text-gray-400">Valor total pendente</p>
+          <p className="text-2xl font-semibold text-gray-900 dark:text-gray-100">{formatMoeda(totalPendente)}</p>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
         <table className="w-full text-sm">
-          <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <thead className="border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
             <tr>
               <th className="px-4 py-3">Nº</th>
               <th className="px-4 py-3">Cliente</th>
@@ -58,18 +58,18 @@ export default function Liberacao() {
               <th className="px-4 py-3"></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {carregando ? (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-gray-400">Carregando...</td>
+                <td colSpan={7} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
               </tr>
             ) : erro ? (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-red-600">{erro}</td>
+                <td colSpan={7} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
               </tr>
             ) : emprestimos.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-gray-400">
+                <td colSpan={7} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
                   Nenhum empréstimo pendente de liberação — tudo em dia.
                 </td>
               </tr>
@@ -77,23 +77,23 @@ export default function Liberacao() {
               emprestimos.map((emp) => {
                 const dias = diasDesde(emp.createdAt);
                 return (
-                  <tr key={emp.id} className="hover:bg-gray-50">
+                  <tr key={emp.id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
                     <td className="px-4 py-3">
-                      <Link to={`/emprestimos/${emp.id}`} className="font-medium text-brand-600 hover:underline">
+                      <Link to={`/emprestimos/${emp.id}`} className="font-medium text-brand-600 dark:text-brand-200 hover:underline">
                         #{emp.numero}
                       </Link>
                     </td>
-                    <td className="px-4 py-3 text-gray-700">{emp.cliente?.nomeCompleto}</td>
-                    <td className="px-4 py-3 text-gray-600">
+                    <td className="px-4 py-3 text-gray-700 dark:text-gray-300">{emp.cliente?.nomeCompleto}</td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
                       {typeof emp.pacote === 'object' && emp.pacote && 'nome' in emp.pacote ? emp.pacote.nome : '-'}
                     </td>
-                    <td className="px-4 py-3 text-gray-600">{formatMoeda(emp.valorLiberado)}</td>
-                    <td className="px-4 py-3 text-gray-600">{formatData(emp.dataContratacao)}</td>
-                    <td className={`px-4 py-3 font-medium ${dias >= 2 ? 'text-red-600' : 'text-amber-600'}`}>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatMoeda(emp.valorLiberado)}</td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatData(emp.dataContratacao)}</td>
+                    <td className={`px-4 py-3 font-medium ${dias >= 2 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>
                       {dias === 0 ? 'Hoje' : `${dias} dia(s)`}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Link to={`/emprestimos/${emp.id}`} className="text-xs font-medium text-brand-600 hover:underline">
+                      <Link to={`/emprestimos/${emp.id}`} className="text-xs font-medium text-brand-600 dark:text-brand-200 hover:underline">
                         Anexar comprovante
                       </Link>
                     </td>

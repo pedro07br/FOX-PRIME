@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Ativa o modo escuro por CLASSE (`<html class="dark">`) em vez de só seguir
+   o SO — permite o botão de alternância manual (ver ThemeContext.tsx). Toda
+   classe `dark:algo` no projeto passa a valer quando `.dark` está em algum
+   ancestral do elemento (normalmente o <html>). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   /* Paleta dourado/preto da marca Fox Prime (a partir da logo oficial).
      brand-600 é o tom principal usado em botões e links sobre fundo
@@ -32,4 +38,10 @@ body {
   background-color: #f4f5f7;
   color: #111827;
   font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+html.dark body {
+  background-color: #0b0e14;
+  color: #e5e7eb;
 }

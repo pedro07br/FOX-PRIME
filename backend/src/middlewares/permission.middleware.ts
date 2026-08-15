@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { ForbiddenError, UnauthorizedError } from '../utils/errors';
 
-type Role = 'ADMIN' | 'OPERADOR';
+type Role = 'ADMIN' | 'OPERADOR' | 'LIBERACAO';
 
 /**
  * Restringe o acesso a uma rota a determinados perfis de usuario.

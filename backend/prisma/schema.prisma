@@ -11,12 +11,42 @@ datasource db {
 }
 
 // ==========================================================
+// Carteiras (books de clientes/operadores)
+// ==========================================================
+
+// Uma carteira agrupa CLIENTES (não empréstimos individualmente — todo
+// empréstimo de um cliente segue a carteira dele automaticamente). Um
+// usuário OPERADOR fica ligado a uma carteira e só vê/cadastra dentro dela;
+// ADMIN não precisa de carteira própria — enxerga e administra todas (ver
+// utils/escopoCarteira.ts, usado em cliente/emprestimo/parcela/pagamento).
+model Carteira {
+  id        String   @id @default(cuid())
+  nome      String
+  descricao String?  @db.Text
+  ativo     Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  usuarios Usuario[]
+  clientes Cliente[]
+
+  @@map("carteiras")
+}
+
+// ==========================================================
 // Usuarios e permissoes
 // ==========================================================
 
 enum Role {
   ADMIN
   OPERADOR
+  // Papel restrito: só anexa comprovante de liberação (POST
+  // /emprestimos/:id/comprovante) e visualiza clientes/empréstimos (sem
+  // criar, editar, excluir ou cancelar nada) — usado por quem confere se um
+  // cliente pode ser liberado para um empréstimo novo ou renovação. Enxerga
+  // todas as carteiras, como ADMIN, pra poder conferir qualquer cliente (ver
+  // utils/escopoCarteira.ts: qualquer role != OPERADOR tem escopo irrestrito).
+  LIBERACAO
 }
 
 model Usuario {
@@ -28,6 +58,11 @@ model Usuario {
   emailHash    String    @unique
   senhaHash    String
   role         Role      @default(OPERADOR)
+  // Só relevante pra OPERADOR — define a única carteira que ele enxerga e
+  // onde ele pode cadastrar clientes. ADMIN ignora esse campo (acesso total
+  // independente dele estar preenchido ou não).
+  carteiraId   String?
+  carteira     Carteira? @relation(fields: [carteiraId], references: [id])
   ativo        Boolean   @default(true)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -37,6 +72,7 @@ model Usuario {
   pagamentosRegistrados Pagamento[]  @relation("PagamentoRegistradoPor")
   logs               LogAuditoria[]
 
+  @@index([carteiraId])
   @@map("usuarios")
 }
 
@@ -91,6 +127,12 @@ model Cliente {
   classificacaoAutomatica ClassificacaoCliente  @default(NEUTRO)
   classificacaoManual     ClassificacaoCliente?
 
+  // Carteira do cliente — todo empréstimo dele segue essa mesma carteira
+  // (não existe carteira por empréstimo). Nulo = sem carteira atribuída
+  // ainda, visível só para ADMIN até alguém atribuir uma.
+  carteiraId String?
+  carteira   Carteira? @relation(fields: [carteiraId], references: [id])
+
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -101,6 +143,7 @@ model Cliente {
 
   @@index([nomeCompleto])
   @@index([telefoneHash])
+  @@index([carteiraId])
   @@index([classificacaoAutomatica])
   @@index([classificacaoManual])
   @@map("clientes")
@@ -122,6 +165,11 @@ enum TipoDocumento {
   // "pendente" para "ativo" — ver Emprestimo.status e o endpoint dedicado
   // POST /emprestimos/:id/comprovante.
   COMPROVANTE_LIBERACAO
+  // Comprovante de que uma PARCELA foi paga pelo cliente (print ou PDF do
+  // Pix/transferência recebido) — opcional, anexado junto com o registro do
+  // pagamento (POST /pagamentos). Diferente do COMPROVANTE_LIBERACAO acima,
+  // que é sobre o dinheiro saindo da empresa, não entrando.
+  COMPROVANTE_PAGAMENTO
   OUTRO
 }
 
@@ -133,6 +181,11 @@ model Documento {
   // empréstimo específico (em vez de um documento genérico do cliente).
   emprestimoId   String?
   emprestimo     Emprestimo?   @relation(fields: [emprestimoId], references: [id], onDelete: Cascade)
+  // Preenchido quando o documento é o comprovante de uma PARCELA paga pelo
+  // cliente (tipo COMPROVANTE_PAGAMENTO), anexado opcionalmente junto com o
+  // registro do pagamento.
+  pagamentoId    String?
+  pagamento      Pagamento?    @relation(fields: [pagamentoId], references: [id], onDelete: Cascade)
   tipo           TipoDocumento
   nomeOriginal   String
   nomeArquivo    String
@@ -146,6 +199,7 @@ model Documento {
 
   @@index([clienteId])
   @@index([emprestimoId])
+  @@index([pagamentoId])
   @@map("documentos")
 }
 
@@ -161,6 +215,14 @@ enum TipoJuros {
 enum TipoContrato {
   MENSAL // parcelas mensais
   DIARIO // parcelas diárias — foco em pagamento por diária, com horário de vencimento próprio
+}
+
+// Como a multa por hora (cobrada entre o horário-limite e meia-noite do
+// próprio dia do vencimento — ver Emprestimo.multaHoraAtraso*) é calculada:
+// um valor fixo em reais por hora, ou um percentual do saldo devedor por hora.
+enum TipoMultaHora {
+  FIXO
+  PERCENTUAL
 }
 
 enum StatusEmprestimo {
@@ -201,6 +263,17 @@ model Emprestimo {
   horaLimitePagamento String          @default("18:00") // HH:mm, aplicado a cada parcela
   multaAtrasoPercentual    Decimal    @default(2.0) @db.Decimal(6, 3) // multa fixa aplicada uma vez ao atrasar, em %
   jurosAtrasoDiaPercentual Decimal    @default(0.033) @db.Decimal(6, 3) // juros de mora ao dia, em %
+  // Multa por hora de atraso NO MESMO DIA do vencimento: a partir de
+  // horaLimitePagamento, soma multaHoraAtrasoValor a cada hora completada
+  // (fixo em R$ ou % do saldo devedor, conforme multaHoraAtrasoTipo), até no
+  // máximo multaHoraAtrasoLimiteVezes vezes ou até meia-noite (o que vier
+  // primeiro). limiteVezes = 0 desativa essa camada (comportamento anterior,
+  // sem multa por hora). Depois de meia-noite, esse valor fica congelado no
+  // total e passa a valer o regime de multaAtrasoPercentual/jurosAtrasoDiaPercentual
+  // (por dia) normalmente — ver calculo.service.ts.
+  multaHoraAtrasoTipo       TipoMultaHora @default(FIXO)
+  multaHoraAtrasoValor      Decimal       @default(0) @db.Decimal(8, 2)
+  multaHoraAtrasoLimiteVezes Int          @default(0)
   formaPagamento     FormaPagamento   @default(PIX)
   // Todo empréstimo nasce EM_ANALISE ("pendente de liberação" na UI) — só
   // passa a ATIVO quando alguém anexa o comprovante de que o valor foi
@@ -211,6 +284,15 @@ model Emprestimo {
   observacoes        String?          @db.Text
   criadoPorId        String?
   criadoPor          Usuario?         @relation("EmprestimoCriadoPor", fields: [criadoPorId], references: [id])
+  // Preenchido quando este empréstimo é uma renovação de um contrato
+  // anterior já QUITADO do mesmo cliente (ver criarEmprestimo, que valida
+  // isso). Autorrelação opcional — a maioria dos empréstimos não é renovação
+  // de nada, então fica nulo. Serve tanto pra filtrar "só renovações"
+  // (?renovacao=true em GET /emprestimos) quanto pra, a partir do contrato
+  // antigo, listar no que ele foi renovado (`renovacoes`).
+  renovadoDeId       String?
+  renovadoDe         Emprestimo?      @relation("RenovacaoEmprestimo", fields: [renovadoDeId], references: [id])
+  renovacoes         Emprestimo[]     @relation("RenovacaoEmprestimo")
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
@@ -222,6 +304,7 @@ model Emprestimo {
   @@index([clienteId])
   @@index([status])
   @@index([pacoteId])
+  @@index([renovadoDeId])
   @@map("emprestimos")
 }
 
@@ -248,6 +331,11 @@ model PacoteEmprestimo {
   horaLimitePagamento      String       @default("18:00") // HH:mm, aplicado a cada parcela dos empréstimos desse pacote
   multaAtrasoPercentual    Decimal      @default(2.0) @db.Decimal(6, 3)
   jurosAtrasoDiaPercentual Decimal      @default(0.033) @db.Decimal(6, 3)
+  // Ver comentário equivalente em Emprestimo — copiado pro empréstimo na
+  // criação, como os demais campos de juros/multa do pacote.
+  multaHoraAtrasoTipo        TipoMultaHora @default(FIXO)
+  multaHoraAtrasoValor       Decimal       @default(0) @db.Decimal(8, 2)
+  multaHoraAtrasoLimiteVezes Int           @default(0)
   ativo                    Boolean      @default(true)
   createdAt                DateTime     @default(now())
   updatedAt                DateTime     @updatedAt
@@ -282,6 +370,10 @@ model Parcela {
   valorAtualizado       Decimal      @db.Decimal(12, 2) // valorPrevisto + jurosAtraso
   dataPagamento        DateTime?
   status               StatusParcela @default(PENDENTE)
+  // horasAtraso: horas completas entre o horário-limite e meia-noite do
+  // próprio dia do vencimento (0-24, ver calcularHorasAtraso) — fica
+  // congelado no valor do 1º dia assim que diasAtraso passa a contar.
+  horasAtraso          Int           @default(0)
   diasAtraso           Int           @default(0)
   notificacaoAtrasoEnviada Boolean   @default(false)
   observacoes          String?       @db.Text
@@ -316,6 +408,8 @@ model Pagamento {
   registradoPorId String
   registradoPor   Usuario        @relation("PagamentoRegistradoPor", fields: [registradoPorId], references: [id])
   createdAt       DateTime       @default(now())
+
+  documentos Documento[]
 
   @@index([parcelaId])
   @@index([emprestimoId])

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   calcularDiasAtraso,
+  calcularEncargoHora,
+  calcularHorasAtraso,
   calcularJurosAtraso,
   calcularValorTotalEmprestimo,
   gerarCronogramaParcelas,
@@ -87,6 +89,8 @@ describe('gerarCronogramaParcelas', () => {
   });
 
   it('contrato DIARIO espaça as parcelas em dias corridos, cruzando mês normalmente', () => {
+    // 30/jan/2026 é sexta, 31/jan é sábado, 1/fev é DOMINGO (pulado) — a
+    // 3ª parcela cai em 2/fev (segunda), não em 1/fev.
     const parcelas = gerarCronogramaParcelas({
       quantidadeParcelas: 3,
       valorParcela: 100,
@@ -98,7 +102,55 @@ describe('gerarCronogramaParcelas', () => {
 
     expect(parcelas[0].dataVencimento).toEqual(new Date(2026, 0, 30));
     expect(parcelas[1].dataVencimento).toEqual(new Date(2026, 0, 31));
-    expect(parcelas[2].dataVencimento).toEqual(new Date(2026, 1, 1));
+    expect(parcelas[2].dataVencimento).toEqual(new Date(2026, 1, 2));
+  });
+
+  it('contrato DIARIO pula domingo no meio do cronograma (regra: domingo não é dia de pagamento)', () => {
+    // 31/jan/2026 é sábado -> próxima seria domingo (1/fev, pulado) -> cai
+    // em 2/fev (segunda) -> 3/fev (terça).
+    const parcelas = gerarCronogramaParcelas({
+      quantidadeParcelas: 3,
+      valorParcela: 100,
+      valorTotal: 300,
+      primeiroVencimento: new Date(2026, 0, 31),
+      horaLimite: '18:00',
+      tipoContrato: 'DIARIO',
+    });
+
+    expect(parcelas.map((p) => p.dataVencimento)).toEqual([
+      new Date(2026, 0, 31),
+      new Date(2026, 1, 2),
+      new Date(2026, 1, 3),
+    ]);
+    expect(parcelas.some((p) => p.dataVencimento.getDay() === 0)).toBe(false);
+  });
+
+  it('contrato DIARIO com primeiro vencimento caindo num domingo empurra pra segunda', () => {
+    // 1/fev/2026 é domingo -> vira 2/fev (segunda) -> 3/fev (terça).
+    const parcelas = gerarCronogramaParcelas({
+      quantidadeParcelas: 2,
+      valorParcela: 100,
+      valorTotal: 200,
+      primeiroVencimento: new Date(2026, 1, 1),
+      horaLimite: '18:00',
+      tipoContrato: 'DIARIO',
+    });
+
+    expect(parcelas.map((p) => p.dataVencimento)).toEqual([new Date(2026, 1, 2), new Date(2026, 1, 3)]);
+  });
+
+  it('contrato MENSAL não pula domingo (regra é só do cronograma diário)', () => {
+    // 1/fev/2026 é domingo, mas contrato mensal não é afetado pela regra.
+    const parcelas = gerarCronogramaParcelas({
+      quantidadeParcelas: 2,
+      valorParcela: 100,
+      valorTotal: 200,
+      primeiroVencimento: new Date(2026, 1, 1),
+      horaLimite: '18:00',
+      tipoContrato: 'MENSAL',
+    });
+
+    expect(parcelas[0].dataVencimento).toEqual(new Date(2026, 1, 1));
   });
 
   it('a última parcela absorve a diferença de arredondamento — a soma bate exatamente com o valor total', () => {
@@ -197,30 +249,122 @@ describe('calcularJurosAtraso', () => {
 });
 
 describe('calcularDiasAtraso', () => {
+  // A partir desta mudança, calcularDiasAtraso conta a partir de MEIA-NOITE
+  // do dia do vencimento (não mais a partir do horário-limite) — as horas
+  // entre o horário-limite e meia-noite são cobradas à parte, por
+  // calcularHorasAtraso (ver describe abaixo). Isso muda a assinatura da
+  // função: não recebe mais horaLimite.
   const dataVencimento = new Date(2026, 0, 10);
 
-  it('antes do horário limite, ainda não está em atraso', () => {
-    const agora = new Date(2026, 0, 10, 17, 59);
-    expect(calcularDiasAtraso(dataVencimento, '18:00', agora)).toBe(0);
+  it('antes de meia-noite do dia do vencimento, ainda não conta dia de atraso', () => {
+    const agora = new Date(2026, 0, 10, 23, 59);
+    expect(calcularDiasAtraso(dataVencimento, agora)).toBe(0);
   });
 
-  it('exatamente no horário limite, ainda não conta como atraso', () => {
-    const agora = new Date(2026, 0, 10, 18, 0, 0, 0);
-    expect(calcularDiasAtraso(dataVencimento, '18:00', agora)).toBe(0);
+  it('logo após meia-noite já conta o 1º dia de atraso', () => {
+    const agora = new Date(2026, 0, 11, 0, 1);
+    expect(calcularDiasAtraso(dataVencimento, agora)).toBe(1);
   });
 
-  it('um minuto após o horário limite já conta 1 dia de atraso (regra do negócio: atraso conta imediatamente)', () => {
-    const agora = new Date(2026, 0, 10, 18, 1);
-    expect(calcularDiasAtraso(dataVencimento, '18:00', agora)).toBe(1);
-  });
-
-  it('exatamente 2 dias corridos após o limite conta 3 dias de atraso', () => {
-    const agora = new Date(2026, 0, 12, 18, 0, 0, 0);
-    expect(calcularDiasAtraso(dataVencimento, '18:00', agora)).toBe(3);
+  it('exatamente 2 dias corridos após meia-noite conta 3 dias de atraso', () => {
+    const agora = new Date(2026, 0, 13, 0, 0, 0, 0);
+    expect(calcularDiasAtraso(dataVencimento, agora)).toBe(3);
   });
 
   it('um minuto antes de completar mais um dia não soma o dia ainda incompleto', () => {
-    const agora = new Date(2026, 0, 12, 17, 59);
-    expect(calcularDiasAtraso(dataVencimento, '18:00', agora)).toBe(2);
+    const agora = new Date(2026, 0, 12, 23, 59);
+    expect(calcularDiasAtraso(dataVencimento, agora)).toBe(2);
+  });
+});
+
+describe('calcularHorasAtraso', () => {
+  // Horas completas entre o horário-limite e meia-noite do PRÓPRIO dia do
+  // vencimento — depois de meia-noite, quem passa a contar é
+  // calcularDiasAtraso, então o valor aqui fica congelado no teto do dia.
+  const dataVencimento = new Date(2026, 0, 10);
+
+  it('antes do horário-limite, ainda não há horas de atraso', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 10, 18, 59))).toBe(0);
+  });
+
+  it('exatamente no horário-limite, ainda não conta', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 10, 19, 0, 0, 0))).toBe(0);
+  });
+
+  it('antes de completar 1 hora cheia, ainda conta 0', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 10, 19, 59))).toBe(0);
+  });
+
+  it('exatamente 1 hora após o horário-limite conta 1 hora de atraso', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 10, 20, 0))).toBe(1);
+  });
+
+  it('conta horas cheias intermediárias (4h30 após o limite = 4 horas)', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 10, 23, 30))).toBe(4);
+  });
+
+  it('fica limitado ao teto de meia-noite (19h às 24h = no máximo 5 horas)', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 11, 0, 0, 0, 0))).toBe(5);
+  });
+
+  it('continua congelado no teto do dia mesmo bem depois (já é problema de dias, não de horas)', () => {
+    expect(calcularHorasAtraso(dataVencimento, '19:00', new Date(2026, 0, 15, 12, 0))).toBe(5);
+  });
+});
+
+describe('calcularEncargoHora', () => {
+  it('tipo FIXO: soma um valor fixo em reais por hora completada', () => {
+    const resultado = calcularEncargoHora({
+      saldoDevedor: 300,
+      horasAtraso: 3,
+      tipo: 'FIXO',
+      valor: 15,
+      limiteVezes: 5,
+    });
+    expect(resultado).toEqual({ vezes: 3, encargoHora: 45 });
+  });
+
+  it('tipo PERCENTUAL: aplica o percentual sobre o saldo devedor, por hora', () => {
+    const resultado = calcularEncargoHora({
+      saldoDevedor: 300,
+      horasAtraso: 3,
+      tipo: 'PERCENTUAL',
+      valor: 2,
+      limiteVezes: 5,
+    });
+    expect(resultado).toEqual({ vezes: 3, encargoHora: 18 }); // 300 * 2% * 3
+  });
+
+  it('respeita o limite máximo de vezes, mesmo com mais horas decorridas', () => {
+    const resultado = calcularEncargoHora({
+      saldoDevedor: 300,
+      horasAtraso: 8,
+      tipo: 'FIXO',
+      valor: 15,
+      limiteVezes: 5,
+    });
+    expect(resultado).toEqual({ vezes: 5, encargoHora: 75 });
+  });
+
+  it('limiteVezes = 0 desativa a camada inteira (comportamento padrão de pacotes antigos)', () => {
+    const resultado = calcularEncargoHora({
+      saldoDevedor: 300,
+      horasAtraso: 10,
+      tipo: 'FIXO',
+      valor: 15,
+      limiteVezes: 0,
+    });
+    expect(resultado).toEqual({ vezes: 0, encargoHora: 0 });
+  });
+
+  it('saldo devedor zerado não gera encargo mesmo com horas de atraso', () => {
+    const resultado = calcularEncargoHora({
+      saldoDevedor: 0,
+      horasAtraso: 3,
+      tipo: 'FIXO',
+      valor: 15,
+      limiteVezes: 5,
+    });
+    expect(resultado).toEqual({ vezes: 0, encargoHora: 0 });
   });
 });

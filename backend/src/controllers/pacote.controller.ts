@@ -1,8 +1,9 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/prisma';
-import { NotFoundError } from '../utils/errors';
+import { AppError, NotFoundError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
+import { calcularValorTotalEmprestimo, VALOR_TOTAL_MAXIMO } from '../services/calculo.service';
 
 /**
  * Pacotes de empréstimo: modelos pré-definidos (ex: "R$500 — 10x diário")
@@ -22,8 +23,73 @@ const pacoteSchema = z.object({
   horaLimitePagamento: z.string().regex(/^\d{2}:\d{2}$/).default('18:00'),
   multaAtrasoPercentual: z.coerce.number().min(0).default(2),
   jurosAtrasoDiaPercentual: z.coerce.number().min(0).default(0.033),
+  // Multa por hora de atraso no mesmo dia do vencimento (entre o horário-
+  // limite e meia-noite) — ver calculo.service.ts. limiteVezes=0 (o padrão)
+  // desativa essa camada inteira.
+  multaHoraAtrasoTipo: z.enum(['FIXO', 'PERCENTUAL']).default('FIXO'),
+  multaHoraAtrasoValor: z.coerce.number().min(0).default(0),
+  multaHoraAtrasoLimiteVezes: z.coerce.number().int().min(0).max(24).default(0),
   ativo: z.boolean().default(true),
 });
+
+/**
+ * Calcula o resumo financeiro do pacote: valor total/juros/parcela que o
+ * cliente pagaria ao final, nas condições cadastradas. Só leitura, nunca
+ * lança erro — usada tanto para mostrar o resumo (listagem/detalhe) quanto,
+ * antes de gravar, para checar o teto de segurança (ver validarTeto abaixo).
+ */
+function calcularResumo(dados: {
+  valorPrincipal: number;
+  taxaJuros: number;
+  tipoJuros: 'SIMPLES' | 'COMPOSTO';
+  quantidadeParcelas: number;
+}) {
+  const resultado = calcularValorTotalEmprestimo({
+    valorLiberado: dados.valorPrincipal,
+    taxaJuros: dados.taxaJuros,
+    tipoJuros: dados.tipoJuros,
+    quantidadeParcelas: dados.quantidadeParcelas,
+  });
+
+  return {
+    valorJurosEstimado: resultado.valorJuros,
+    valorTotalEstimado: resultado.valorTotal,
+    valorParcelaEstimado: resultado.valorParcela,
+  };
+}
+
+/**
+ * Só chamada nos caminhos de escrita (criar/atualizar pacote) — uma
+ * combinação de juros COMPOSTO + taxa alta + muitas parcelas cresce
+ * exponencialmente e, sem essa checagem, só falharia lá na frente, ao criar
+ * um empréstimo com esse pacote, com um erro cru de banco em vez de uma
+ * mensagem clara aqui. Não é chamada nos caminhos de leitura (listar/obter)
+ * — um pacote antigo que porventura já exceda o teto continua sendo
+ * exibido normalmente, só não pode ser criado/editado para um valor pior.
+ */
+function validarTeto(resumo: { valorTotalEstimado: number }) {
+  if (resumo.valorTotalEstimado > VALOR_TOTAL_MAXIMO) {
+    throw new AppError(
+      `Com esses valores, o total pago pelo cliente ficaria em ${resumo.valorTotalEstimado.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })}, alto demais para o sistema registrar. Revise a taxa de juros, o tipo de juros (composto cresce muito rápido com várias parcelas) ou a quantidade de parcelas.`,
+      400,
+    );
+  }
+}
+
+function comResumo<T extends { valorPrincipal: unknown; taxaJuros: unknown; tipoJuros: 'SIMPLES' | 'COMPOSTO'; quantidadeParcelas: number }>(
+  pacote: T,
+) {
+  const resumo = calcularResumo({
+    valorPrincipal: Number(pacote.valorPrincipal),
+    taxaJuros: Number(pacote.taxaJuros),
+    tipoJuros: pacote.tipoJuros,
+    quantidadeParcelas: pacote.quantidadeParcelas,
+  });
+  return { ...pacote, ...resumo };
+}
 
 export async function listarPacotes(req: Request, res: Response) {
   const apenasAtivos = req.query.ativos === 'true';
@@ -33,17 +99,18 @@ export async function listarPacotes(req: Request, res: Response) {
     orderBy: { nome: 'asc' },
   });
 
-  res.json(pacotes);
+  res.json(pacotes.map(comResumo));
 }
 
 export async function obterPacote(req: Request, res: Response) {
   const pacote = await prisma.pacoteEmprestimo.findUnique({ where: { id: req.params.id } });
   if (!pacote) throw new NotFoundError('Pacote de empréstimo');
-  res.json(pacote);
+  res.json(comResumo(pacote));
 }
 
 export async function criarPacote(req: Request, res: Response) {
   const dados = pacoteSchema.parse(req.body);
+  validarTeto(calcularResumo(dados));
 
   const pacote = await prisma.pacoteEmprestimo.create({ data: dados });
 
@@ -54,7 +121,7 @@ export async function criarPacote(req: Request, res: Response) {
     entidadeId: pacote.id,
   });
 
-  res.status(201).json(pacote);
+  res.status(201).json(comResumo(pacote));
 }
 
 export async function atualizarPacote(req: Request, res: Response) {
@@ -62,6 +129,18 @@ export async function atualizarPacote(req: Request, res: Response) {
 
   const existente = await prisma.pacoteEmprestimo.findUnique({ where: { id: req.params.id } });
   if (!existente) throw new NotFoundError('Pacote de empréstimo');
+
+  // Junta o que veio no PATCH com o que já existia antes de validar o teto —
+  // uma atualização parcial (ex: só mudando a taxa) precisa ser checada com
+  // os outros campos (quantidade de parcelas etc.) como estão hoje no banco.
+  validarTeto(
+    calcularResumo({
+      valorPrincipal: Number(dados.valorPrincipal ?? existente.valorPrincipal),
+      taxaJuros: Number(dados.taxaJuros ?? existente.taxaJuros),
+      tipoJuros: dados.tipoJuros ?? existente.tipoJuros,
+      quantidadeParcelas: dados.quantidadeParcelas ?? existente.quantidadeParcelas,
+    }),
+  );
 
   const pacote = await prisma.pacoteEmprestimo.update({
     where: { id: req.params.id },
@@ -75,7 +154,7 @@ export async function atualizarPacote(req: Request, res: Response) {
     entidadeId: pacote.id,
   });
 
-  res.json(pacote);
+  res.json(comResumo(pacote));
 }
 
 export async function removerPacote(req: Request, res: Response) {

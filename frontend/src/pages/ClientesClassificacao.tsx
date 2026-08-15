@@ -89,25 +89,25 @@ export default function ClientesClassificacao() {
       />
 
       <div className="grid grid-cols-3 gap-4">
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">Bons clientes</p>
-          <p className="mt-1 text-2xl font-semibold text-emerald-600">{contagens.BOM}</p>
+        <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
+          <p className="text-xs text-gray-500 dark:text-gray-400">Bons clientes</p>
+          <p className="mt-1 text-2xl font-semibold text-emerald-600 dark:text-emerald-400">{contagens.BOM}</p>
         </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">Clientes ruins</p>
-          <p className="mt-1 text-2xl font-semibold text-red-600">{contagens.RUIM}</p>
+        <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
+          <p className="text-xs text-gray-500 dark:text-gray-400">Clientes ruins</p>
+          <p className="mt-1 text-2xl font-semibold text-red-600 dark:text-red-400">{contagens.RUIM}</p>
         </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">Neutros (sem histórico suficiente)</p>
-          <p className="mt-1 text-2xl font-semibold text-gray-600">{contagens.NEUTRO}</p>
+        <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
+          <p className="text-xs text-gray-500 dark:text-gray-400">Neutros (sem histórico suficiente)</p>
+          <p className="mt-1 text-2xl font-semibold text-gray-600 dark:text-gray-400">{contagens.NEUTRO}</p>
         </div>
       </div>
 
-      <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
+      <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
         <Tabs tabs={FILTROS.map((f) => ({ id: f.id || 'TODOS', label: f.label }))} ativa={filtro || 'TODOS'} onChange={(id) => setFiltro(id === 'TODOS' ? '' : (id as ClassificacaoCliente))} />
 
         <table className="w-full text-sm">
-          <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <thead className="border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
             <tr>
               <th className="px-4 py-3">Código</th>
               <th className="px-4 py-3">Nome</th>
@@ -116,29 +116,29 @@ export default function ClientesClassificacao() {
               {isAdmin && <th className="px-4 py-3">Ajuste manual</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {carregando ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-gray-400">Carregando...</td>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
               </tr>
             ) : erro ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-red-600">{erro}</td>
+                <td colSpan={5} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
               </tr>
             ) : clientes.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-gray-400">Nenhum cliente encontrado nesse filtro.</td>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Nenhum cliente encontrado nesse filtro.</td>
               </tr>
             ) : (
               clientes.map((cliente) => (
-                <tr key={cliente.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-gray-500">#{cliente.codigo}</td>
+                <tr key={cliente.id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
+                  <td className="px-4 py-3 text-gray-500 dark:text-gray-400">#{cliente.codigo}</td>
                   <td className="px-4 py-3">
-                    <Link to={`/clientes/${cliente.id}`} className="font-medium text-brand-600 hover:underline">
+                    <Link to={`/clientes/${cliente.id}`} className="font-medium text-brand-600 dark:text-brand-200 hover:underline">
                       {cliente.nomeCompleto}
                     </Link>
                   </td>
-                  <td className="px-4 py-3 text-gray-600">{cliente.cpf}</td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{cliente.cpf}</td>
                   <td className="px-4 py-3">
                     {cliente.classificacao && (
                       <ClassificacaoBadge
@@ -147,7 +147,7 @@ export default function ClientesClassificacao() {
                       />
                     )}
                     {cliente.classificacaoManual && (
-                      <span className="ml-1.5 text-xs text-gray-400">(manual)</span>
+                      <span className="ml-1.5 text-xs text-gray-400 dark:text-gray-500">(manual)</span>
                     )}
                   </td>
                   {isAdmin && (
@@ -156,7 +156,7 @@ export default function ClientesClassificacao() {
                         disabled={salvandoId === cliente.id}
                         value={cliente.classificacaoManual ?? ''}
                         onChange={(e) => handleClassificacaoManual(cliente.id, e.target.value)}
-                        className="rounded-lg border border-gray-300 px-2 py-1 text-xs disabled:opacity-60"
+                        className="rounded-lg border border-gray-300 dark:border-gray-700 px-2 py-1 text-xs disabled:opacity-60"
                       >
                         <option value="">Automática</option>
                         <option value="BOM">Forçar: Bom</option>

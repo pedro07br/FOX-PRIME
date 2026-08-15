@@ -10,10 +10,14 @@ const router = Router();
 
 router.use(autenticar);
 
+// Leitura liberada pra qualquer papel autenticado, inclusive LIBERACAO — é
+// exatamente o que permite conferir um cliente antes de liberar um
+// empréstimo novo ou renovação. Escrita (criar/editar/excluir cliente,
+// anexar documento) fica restrita a ADMIN/OPERADOR.
 router.get('/', asyncHandler(clienteController.listarClientes));
 router.get('/:id', asyncHandler(clienteController.obterCliente));
-router.post('/', asyncHandler(clienteController.criarCliente));
-router.put('/:id', asyncHandler(clienteController.atualizarCliente));
+router.post('/', permitir('ADMIN', 'OPERADOR'), asyncHandler(clienteController.criarCliente));
+router.put('/:id', permitir('ADMIN', 'OPERADOR'), asyncHandler(clienteController.atualizarCliente));
 router.patch(
   '/:id/classificacao',
   permitir('ADMIN'),
@@ -25,6 +29,7 @@ router.delete('/:id', permitir('ADMIN'), asyncHandler(clienteController.removerC
 router.get('/:clienteId/documentos', asyncHandler(documentoController.listarDocumentosPorCliente));
 router.post(
   '/:clienteId/documentos',
+  permitir('ADMIN', 'OPERADOR'),
   upload.single('arquivo'),
   asyncHandler(documentoController.uploadDocumento),
 );

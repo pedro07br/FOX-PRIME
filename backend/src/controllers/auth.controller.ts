@@ -32,11 +32,22 @@ export async function login(req: Request, res: Response) {
     throw new UnauthorizedError('E-mail ou senha inválidos.');
   }
 
-  const token = assinarToken({ sub: usuario.id, role: usuario.role, nome: usuario.nome });
+  const token = assinarToken({
+    sub: usuario.id,
+    role: usuario.role,
+    nome: usuario.nome,
+    carteiraId: usuario.carteiraId,
+  });
 
   res.json({
     token,
-    usuario: { id: usuario.id, nome: usuario.nome, email: descriptografar(usuario.email), role: usuario.role },
+    usuario: {
+      id: usuario.id,
+      nome: usuario.nome,
+      email: descriptografar(usuario.email),
+      role: usuario.role,
+      carteiraId: usuario.carteiraId,
+    },
   });
 }
 
@@ -45,7 +56,15 @@ export async function me(req: Request, res: Response) {
 
   const usuario = await prisma.usuario.findUnique({
     where: { id: req.usuario.sub },
-    select: { id: true, nome: true, email: true, role: true, ativo: true },
+    select: {
+      id: true,
+      nome: true,
+      email: true,
+      role: true,
+      ativo: true,
+      carteiraId: true,
+      carteira: { select: { id: true, nome: true } },
+    },
   });
 
   if (!usuario) throw new AppError('Usuário não encontrado.', 404);

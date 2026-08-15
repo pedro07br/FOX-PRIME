@@ -6,14 +6,14 @@ import { IconDownload, IconFileText, IconShield } from '../components/icons';
 import { useAuth } from '../context/AuthContext';
 
 const campo =
-  'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none';
-const rotulo = 'mb-1 block text-xs font-medium text-gray-500';
+  'w-full rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none';
+const rotulo = 'mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400';
 
 function CardRelatorio({ titulo, descricao, children }: { titulo: string; descricao: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-      <h2 className="text-sm font-semibold text-gray-900">{titulo}</h2>
-      <p className="mt-1 text-sm text-gray-500">{descricao}</p>
+    <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
+      <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">{titulo}</h2>
+      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{descricao}</p>
       <div className="mt-4">{children}</div>
     </div>
   );
@@ -40,7 +40,7 @@ function BotoesExportar({ caminho, desabilitado }: { caminho: string; desabilita
         type="button"
         disabled={desabilitado || baixando !== null}
         onClick={() => baixar('pdf')}
-        className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <IconFileText className="h-3.5 w-3.5" />
         {baixando === 'pdf' ? 'Gerando...' : 'Baixar PDF'}
@@ -49,7 +49,7 @@ function BotoesExportar({ caminho, desabilitado }: { caminho: string; desabilita
         type="button"
         disabled={desabilitado || baixando !== null}
         onClick={() => baixar('xlsx')}
-        className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <IconDownload className="h-3.5 w-3.5" />
         {baixando === 'xlsx' ? 'Gerando...' : 'Baixar Excel'}
@@ -186,10 +186,10 @@ export default function Relatorios() {
     return (
       <div className="space-y-6">
         <PageHeader title="Relatórios" subtitle="Exportação de relatórios em PDF e Excel" />
-        <div className="flex flex-col items-center justify-center rounded-xl border border-gray-200 bg-white px-6 py-16 text-center shadow-sm">
-          <IconShield className="h-8 w-8 text-gray-300" />
-          <p className="mt-3 text-sm font-medium text-gray-700">Acesso restrito</p>
-          <p className="mt-1 max-w-sm text-sm text-gray-500">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-6 py-16 text-center shadow-sm">
+          <IconShield className="h-8 w-8 text-gray-300 dark:text-gray-700" />
+          <p className="mt-3 text-sm font-medium text-gray-700 dark:text-gray-300">Acesso restrito</p>
+          <p className="mt-1 max-w-sm text-sm text-gray-500 dark:text-gray-400">
             Relatórios reúnem dados sensíveis de vários clientes de uma vez — disponíveis apenas para administradores.
           </p>
         </div>

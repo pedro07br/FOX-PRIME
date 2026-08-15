@@ -1,4 +1,15 @@
-export type Role = 'ADMIN' | 'OPERADOR';
+export type Role = 'ADMIN' | 'OPERADOR' | 'LIBERACAO';
+
+export interface Carteira {
+  id: string;
+  nome: string;
+  descricao?: string | null;
+  ativo: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  _count?: { clientes: number; usuarios: number };
+  usuarios?: { id: string; nome: string; ativo: boolean }[];
+}
 
 export interface Usuario {
   id: string;
@@ -7,6 +18,9 @@ export interface Usuario {
   role: Role;
   ativo?: boolean;
   createdAt?: string;
+  // Só relevante pra OPERADOR — ver Carteira. ADMIN não usa (acesso total).
+  carteiraId?: string | null;
+  carteira?: { id: string; nome: string } | null;
 }
 
 export type ClassificacaoCliente = 'NEUTRO' | 'BOM' | 'RUIM';
@@ -34,6 +48,9 @@ export interface Cliente {
   classificacao?: ClassificacaoCliente;
   classificacaoAutomatica?: ClassificacaoCliente;
   classificacaoManual?: ClassificacaoCliente | null;
+  // Nulo = sem carteira atribuída ainda (só ADMIN enxerga esse caso).
+  carteiraId?: string | null;
+  carteira?: { id: string; nome: string } | null;
   createdAt: string;
   documentos?: Documento[];
   emprestimos?: Emprestimo[];
@@ -55,6 +72,7 @@ export type TipoDocumento =
   | 'CONTRATO'
   | 'COMPLEMENTAR'
   | 'COMPROVANTE_LIBERACAO'
+  | 'COMPROVANTE_PAGAMENTO'
   | 'OUTRO';
 
 export interface Documento {
@@ -69,6 +87,7 @@ export interface Documento {
 export type StatusEmprestimo = 'EM_ANALISE' | 'ATIVO' | 'QUITADO' | 'ATRASADO' | 'CANCELADO';
 export type TipoJuros = 'SIMPLES' | 'COMPOSTO';
 export type TipoContrato = 'MENSAL' | 'DIARIO';
+export type TipoMultaHora = 'FIXO' | 'PERCENTUAL';
 export type FormaPagamento = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'BOLETO' | 'CARTAO' | 'OUTRO';
 
 export interface PacoteEmprestimo {
@@ -83,8 +102,16 @@ export interface PacoteEmprestimo {
   horaLimitePagamento: string;
   multaAtrasoPercentual: string | number;
   jurosAtrasoDiaPercentual: string | number;
+  multaHoraAtrasoTipo: TipoMultaHora;
+  multaHoraAtrasoValor: string | number;
+  multaHoraAtrasoLimiteVezes: number;
   ativo: boolean;
   createdAt: string;
+  // Calculado pelo backend a partir dos campos acima (não vem do formulário) —
+  // quanto o cliente pagaria ao final, nas condições cadastradas.
+  valorJurosEstimado?: number;
+  valorTotalEstimado?: number;
+  valorParcelaEstimado?: number;
 }
 
 export interface Emprestimo {
@@ -109,12 +136,21 @@ export interface Emprestimo {
   horaLimitePagamento: string;
   multaAtrasoPercentual: string | number;
   jurosAtrasoDiaPercentual: string | number;
+  multaHoraAtrasoTipo: TipoMultaHora;
+  multaHoraAtrasoValor: string | number;
+  multaHoraAtrasoLimiteVezes: number;
   formaPagamento: FormaPagamento;
   status: StatusEmprestimo;
   observacoes?: string | null;
   createdAt: string;
   parcelas?: Parcela[];
   pagamentos?: Pagamento[];
+  // Preenchido quando este contrato é renovação de um empréstimo anterior
+  // (já quitado) do mesmo cliente. renovacoes é o inverso: pra qual(is)
+  // contrato(s) este foi renovado (normalmente no máximo 1).
+  renovadoDeId?: string | null;
+  renovadoDe?: { id: string; numero: number; status: StatusEmprestimo } | null;
+  renovacoes?: { id: string; numero: number; status: StatusEmprestimo }[];
 }
 
 export type StatusParcela = 'PENDENTE' | 'PAGO' | 'ATRASADO' | 'PARCIAL' | 'CANCELADO';
@@ -132,6 +168,7 @@ export interface Parcela {
   valorAtualizado: string | number;
   dataPagamento?: string | null;
   status: StatusParcela;
+  horasAtraso: number;
   diasAtraso: number;
   observacoes?: string | null;
   pagamentos?: Pagamento[];
@@ -149,6 +186,7 @@ export interface Pagamento {
   formaPagamento: FormaPagamento;
   observacao?: string | null;
   registradoPor?: { id: string; nome: string };
+  documentos?: Documento[];
   createdAt: string;
 }
 
@@ -173,6 +211,8 @@ export interface HistoricoMensal {
   label: string;
   totalEmprestado: number;
   totalRecebido: number;
+  novosClientes: number;
+  novosEmprestimos: number;
 }
 
 export interface DashboardResumo {
@@ -192,4 +232,21 @@ export interface DashboardResumo {
     passaramDoHorario: number;
     proximosDoVencimento: number;
   };
+}
+
+export interface ClienteRelatorioCarteira {
+  id: string;
+  nome: string;
+  telefone?: string | null;
+  parcelaId?: string;
+  valorDevido?: number;
+  dataVencimento?: string;
+  diasAtraso?: number;
+  horaLimite?: string;
+}
+
+export interface RelatorioCarteira {
+  naoPagou: { total: number; clientes: ClienteRelatorioCarteira[] };
+  venceHoje: { total: number; clientes: ClienteRelatorioCarteira[] };
+  emDia: { total: number; clientes: ClienteRelatorioCarteira[] };
 }

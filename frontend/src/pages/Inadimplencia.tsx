@@ -29,14 +29,14 @@ export default function Inadimplencia() {
     <div className="space-y-6">
       <PageHeader title="Inadimplência" subtitle="Parcelas em atraso e valores a acompanhar" />
 
-      <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <p className="text-xs text-gray-500">Total em atraso</p>
-        <p className="text-2xl font-semibold text-red-600">{formatMoeda(totalAtrasado)}</p>
+      <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
+        <p className="text-xs text-gray-500 dark:text-gray-400">Total em atraso</p>
+        <p className="text-2xl font-semibold text-red-600 dark:text-red-400">{formatMoeda(totalAtrasado)}</p>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
         <table className="w-full text-sm">
-          <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <thead className="border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
             <tr>
               <th className="px-4 py-3">Cliente</th>
               <th className="px-4 py-3">Empréstimo</th>
@@ -46,41 +46,41 @@ export default function Inadimplencia() {
               <th className="px-4 py-3">Valor atualizado</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {carregando ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-400">Carregando...</td>
+                <td colSpan={6} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
               </tr>
             ) : erro ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-red-600">{erro}</td>
+                <td colSpan={6} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
               </tr>
             ) : parcelas.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-gray-400">
+                <td colSpan={6} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
                   Nenhuma parcela em atraso no momento.
                 </td>
               </tr>
             ) : (
               parcelas.map((parcela) => (
-                <tr key={parcela.id} className="hover:bg-gray-50">
+                <tr key={parcela.id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
                   <td className="px-4 py-3">
                     <Link
                       to={`/clientes/${parcela.emprestimo?.cliente?.id}`}
-                      className="font-medium text-brand-600 hover:underline"
+                      className="font-medium text-brand-600 dark:text-brand-200 hover:underline"
                     >
                       {parcela.emprestimo?.cliente?.nomeCompleto}
                     </Link>
                   </td>
                   <td className="px-4 py-3">
-                    <Link to={`/emprestimos/${parcela.emprestimoId}`} className="text-brand-600 hover:underline">
+                    <Link to={`/emprestimos/${parcela.emprestimoId}`} className="text-brand-600 dark:text-brand-200 hover:underline">
                       #{parcela.emprestimo?.numero}
                     </Link>
                   </td>
-                  <td className="px-4 py-3 text-gray-600">{parcela.numero}</td>
-                  <td className="px-4 py-3 text-gray-600">{formatData(parcela.dataVencimento)}</td>
-                  <td className="px-4 py-3 font-medium text-red-600">{parcela.diasAtraso} dia(s)</td>
-                  <td className="px-4 py-3 text-gray-900">{formatMoeda(parcela.valorAtualizado)}</td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{parcela.numero}</td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatData(parcela.dataVencimento)}</td>
+                  <td className="px-4 py-3 font-medium text-red-600 dark:text-red-400">{parcela.diasAtraso} dia(s)</td>
+                  <td className="px-4 py-3 text-gray-900 dark:text-gray-100">{formatMoeda(parcela.valorAtualizado)}</td>
                 </tr>
               ))
             )}

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../config/prisma';
 import { AppError, NotFoundError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
+import { dentroDaCarteira } from '../utils/escopoCarteira';
 
 const tipoDocumentoSchema = z.enum([
   'IDENTIFICACAO',
@@ -22,6 +23,7 @@ export async function uploadDocumento(req: Request, res: Response) {
 
   const cliente = await prisma.cliente.findUnique({ where: { id: clienteId } });
   if (!cliente) throw new NotFoundError('Cliente');
+  if (!dentroDaCarteira(req, cliente.carteiraId)) throw new NotFoundError('Cliente');
 
   if (!req.file) throw new AppError('Nenhum arquivo enviado.', 400);
 
@@ -51,6 +53,10 @@ export async function uploadDocumento(req: Request, res: Response) {
 }
 
 export async function listarDocumentosPorCliente(req: Request, res: Response) {
+  const cliente = await prisma.cliente.findUnique({ where: { id: req.params.clienteId } });
+  if (!cliente) throw new NotFoundError('Cliente');
+  if (!dentroDaCarteira(req, cliente.carteiraId)) throw new NotFoundError('Cliente');
+
   const documentos = await prisma.documento.findMany({
     where: { clienteId: req.params.clienteId },
     orderBy: { createdAt: 'desc' },
@@ -60,15 +66,26 @@ export async function listarDocumentosPorCliente(req: Request, res: Response) {
 }
 
 export async function baixarDocumento(req: Request, res: Response) {
-  const documento = await prisma.documento.findUnique({ where: { id: req.params.id } });
+  const documento = await prisma.documento.findUnique({
+    where: { id: req.params.id },
+    include: { cliente: { select: { carteiraId: true } } },
+  });
   if (!documento) throw new NotFoundError('Documento');
+  if (!dentroDaCarteira(req, documento.cliente.carteiraId)) throw new NotFoundError('Documento');
 
   res.download(path.resolve(documento.caminhoArquivo), documento.nomeOriginal);
 }
 
 export async function removerDocumento(req: Request, res: Response) {
-  const documento = await prisma.documento.findUnique({ where: { id: req.params.id } });
+  const documento = await prisma.documento.findUnique({
+    where: { id: req.params.id },
+    include: { cliente: { select: { carteiraId: true } } },
+  });
   if (!documento) throw new NotFoundError('Documento');
+  // removerDocumento já é ADMIN-only na rota (permitir('ADMIN')), então isso
+  // nunca bloqueia na prática — mantido por defesa em profundidade, igual ao
+  // resto dos controllers, caso o gate da rota mude no futuro.
+  if (!dentroDaCarteira(req, documento.cliente.carteiraId)) throw new NotFoundError('Documento');
 
   await prisma.documento.delete({ where: { id: req.params.id } });
 

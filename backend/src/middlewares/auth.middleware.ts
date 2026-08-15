@@ -35,15 +35,16 @@ export function autenticar(req: Request, _res: Response, next: NextFunction) {
   }
 
   prisma.usuario
-    .findUnique({ where: { id: payload.sub }, select: { ativo: true, role: true } })
-    .then((usuario: { ativo: boolean; role: 'ADMIN' | 'OPERADOR' } | null) => {
+    .findUnique({ where: { id: payload.sub }, select: { ativo: true, role: true, carteiraId: true } })
+    .then((usuario: { ativo: boolean; role: 'ADMIN' | 'OPERADOR' | 'LIBERACAO'; carteiraId: string | null } | null) => {
       if (!usuario || !usuario.ativo) {
         return next(new UnauthorizedError('Sessão inválida. Faça login novamente.'));
       }
 
-      // Role vem sempre fresco do banco (não do token) — se o usuário foi
-      // promovido/rebaixado, o efeito é imediato na próxima requisição.
-      req.usuario = { ...payload, role: usuario.role };
+      // Role e carteira vêm sempre frescos do banco (não do token) — se o
+      // usuário foi promovido/rebaixado ou movido de carteira, o efeito é
+      // imediato na próxima requisição, sem esperar o token expirar.
+      req.usuario = { ...payload, role: usuario.role, carteiraId: usuario.carteiraId };
       next();
     })
     .catch(next);

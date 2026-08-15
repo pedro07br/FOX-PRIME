@@ -42,12 +42,18 @@ export const tipoDocumentoLabel: Record<string, string> = {
   CONTRATO: 'Contrato',
   COMPLEMENTAR: 'Complementar',
   COMPROVANTE_LIBERACAO: 'Comprovante de pagamento (liberação)',
+  COMPROVANTE_PAGAMENTO: 'Comprovante de pagamento (parcela)',
   OUTRO: 'Outro',
 };
 
 export const tipoJurosLabel: Record<string, string> = {
   SIMPLES: 'Simples',
   COMPOSTO: 'Composto',
+};
+
+export const tipoMultaHoraLabel: Record<string, string> = {
+  FIXO: 'Valor fixo (R$ por hora)',
+  PERCENTUAL: 'Percentual (% por hora)',
 };
 
 export const formaPagamentoLabel: Record<string, string> = {
@@ -68,4 +74,13 @@ export const classificacaoClienteLabel: Record<string, string> = {
   BOM: 'Bom cliente',
   RUIM: 'Cliente ruim',
   NEUTRO: 'Neutro',
+};
+
+// ADMIN: acesso total. OPERADOR: só a própria carteira, sem cancelar
+// empréstimo. LIBERACAO: enxerga tudo (igual admin), mas só visualiza —
+// a única escrita permitida é anexar comprovante na tela de Liberação.
+export const roleLabel: Record<string, string> = {
+  ADMIN: 'Administrador',
+  OPERADOR: 'Operador',
+  LIBERACAO: 'Liberação',
 };

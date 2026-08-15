@@ -13,9 +13,9 @@ const ICONES: Record<string, (props: { className?: string }) => ReactNode> = {
 };
 
 const CORES_ICONE: Record<string, string> = {
-  PAGAMENTO_NAO_REGISTRADO: 'bg-amber-100 text-amber-700',
-  VENCIMENTO_PROXIMO: 'bg-blue-100 text-blue-700',
-  PAGAMENTO_REGISTRADO: 'bg-emerald-100 text-emerald-700',
+  PAGAMENTO_NAO_REGISTRADO: 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300',
+  VENCIMENTO_PROXIMO: 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300',
+  PAGAMENTO_REGISTRADO: 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300',
 };
 
 export default function Notificacoes() {
@@ -66,39 +66,39 @@ export default function Notificacoes() {
         actions={
           <button
             onClick={marcarTodasLidas}
-            className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50"
+            className="rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800"
           >
             Marcar todas como lidas
           </button>
         }
       />
 
-      {erro && <p className="text-sm text-red-600">{erro}</p>}
+      {erro && <p className="text-sm text-red-600 dark:text-red-400">{erro}</p>}
 
-      <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
+      <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
         {carregando ? (
-          <p className="px-5 py-6 text-center text-gray-400">Carregando...</p>
+          <p className="px-5 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</p>
         ) : notificacoes.length === 0 ? (
-          <p className="px-5 py-6 text-center text-gray-400">Nenhuma notificação por aqui.</p>
+          <p className="px-5 py-6 text-center text-gray-400 dark:text-gray-500">Nenhuma notificação por aqui.</p>
         ) : (
-          <ul className="divide-y divide-gray-100">
+          <ul className="divide-y divide-gray-100 dark:divide-gray-800">
             {notificacoes.map((n) => (
               <li key={n.id} className={`px-5 py-4 ${n.lida ? 'opacity-60' : ''}`}>
                 <div className="flex items-start justify-between gap-4">
                   <Link to={`/emprestimos/${n.emprestimoId}`} className="flex flex-1 items-start gap-3">
-                    <span className={`mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full ${CORES_ICONE[n.tipo] ?? 'bg-gray-100 text-gray-600'}`}>
+                    <span className={`mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full ${CORES_ICONE[n.tipo] ?? 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'}`}>
                       {ICONES[n.tipo]?.({ className: 'h-4 w-4' })}
                     </span>
                     <span>
-                      <p className="text-sm font-medium text-gray-900">{n.cliente?.nomeCompleto}</p>
-                      <p className="mt-0.5 text-sm text-gray-600">{n.mensagem}</p>
-                      <p className="mt-1 text-xs text-gray-400">{formatDataHora(n.createdAt)}</p>
+                      <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{n.cliente?.nomeCompleto}</p>
+                      <p className="mt-0.5 text-sm text-gray-600 dark:text-gray-400">{n.mensagem}</p>
+                      <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">{formatDataHora(n.createdAt)}</p>
                     </span>
                   </Link>
                   {!n.lida && (
                     <button
                       onClick={() => marcarComoLida(n.id)}
-                      className="whitespace-nowrap text-xs font-medium text-brand-600 hover:underline"
+                      className="whitespace-nowrap text-xs font-medium text-brand-600 dark:text-brand-200 hover:underline"
                     >
                       Marcar como lida
                     </button>

@@ -1,4 +1,5 @@
 import { prisma } from '../config/prisma';
+import { NotFoundError } from '../utils/errors';
 
 type TipoNotificacao = 'VENCIMENTO_PROXIMO' | 'PAGAMENTO_NAO_REGISTRADO' | 'PAGAMENTO_REGISTRADO';
 
@@ -24,9 +25,24 @@ export function mensagemPagamentoRegistrado(nomeCliente: string) {
   return `Pagamento de ${nomeCliente} registrado com sucesso.`;
 }
 
-export async function listarNotificacoes(params: { apenasNaoLidas?: boolean; limite?: number }) {
+/**
+ * `escopoCliente` é o fragmento de `where` devolvido por
+ * `escopoCarteiraCliente(req)` (ver utils/escopoCarteira.ts): `{}` pra quem
+ * enxerga tudo (ADMIN/LIBERACAO) ou `{ carteiraId }` pra um OPERADOR restrito
+ * à própria carteira. Como Notificacao não guarda carteiraId diretamente, o
+ * filtro é sempre aninhado através do cliente (`where.cliente = escopoCliente`).
+ */
+export async function listarNotificacoes(params: {
+  apenasNaoLidas?: boolean;
+  limite?: number;
+  escopoCliente: Record<string, unknown>;
+}) {
+  const where: Record<string, unknown> = {};
+  if (params.apenasNaoLidas) where.lida = false;
+  if (Object.keys(params.escopoCliente).length > 0) where.cliente = params.escopoCliente;
+
   return prisma.notificacao.findMany({
-    where: params.apenasNaoLidas ? { lida: false } : undefined,
+    where,
     orderBy: { createdAt: 'desc' },
     take: params.limite ?? 50,
     include: {
@@ -37,10 +53,28 @@ export async function listarNotificacoes(params: { apenasNaoLidas?: boolean; lim
   });
 }
 
-export async function marcarNotificacaoComoLida(id: string) {
-  return prisma.notificacao.update({ where: { id }, data: { lida: true } });
+/**
+ * `updateMany` com o escopo embutido no próprio `where` (em vez de um
+ * `findUnique` + checagem à parte) garante numa única query que a
+ * notificação existe E está dentro do escopo de quem está pedindo — se
+ * `count` vier 0, não dá pra saber (nem importa) se foi porque o id não
+ * existe ou porque pertence a outra carteira; nos dois casos a resposta é
+ * "não encontrado", pelo mesmo motivo de não confirmar existência de
+ * registro fora do escopo usado no resto do sistema (ver dentroDaCarteira).
+ */
+export async function marcarNotificacaoComoLida(id: string, escopoCliente: Record<string, unknown>) {
+  const where: Record<string, unknown> = { id };
+  if (Object.keys(escopoCliente).length > 0) where.cliente = escopoCliente;
+
+  const { count } = await prisma.notificacao.updateMany({ where, data: { lida: true } });
+  if (count === 0) throw new NotFoundError('Notificação');
+
+  return prisma.notificacao.findUnique({ where: { id } });
 }
 
-export async function marcarTodasComoLidas() {
-  return prisma.notificacao.updateMany({ where: { lida: false }, data: { lida: true } });
+export async function marcarTodasComoLidas(escopoCliente: Record<string, unknown>) {
+  const where: Record<string, unknown> = { lida: false };
+  if (Object.keys(escopoCliente).length > 0) where.cliente = escopoCliente;
+
+  return prisma.notificacao.updateMany({ where, data: { lida: true } });
 }

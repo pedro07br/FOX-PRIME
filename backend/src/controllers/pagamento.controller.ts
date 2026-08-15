@@ -5,6 +5,7 @@ import { AppError, NotFoundError, UnauthorizedError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
 import { mensagemPagamentoRegistrado, criarNotificacao } from '../services/notificacao.service';
 import { recalcularClassificacaoCliente } from '../services/classificacaoCliente.service';
+import { dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
 
 const pagamentoSchema = z.object({
   parcelaId: z.string(),
@@ -37,6 +38,7 @@ export async function registrarPagamento(req: Request, res: Response) {
   });
 
   if (!parcelaExistente) throw new NotFoundError('Parcela');
+  if (!dentroDaCarteira(req, parcelaExistente.emprestimo.cliente.carteiraId)) throw new NotFoundError('Parcela');
   if (parcelaExistente.status === 'CANCELADO') {
     throw new AppError('Não é possível registrar pagamento em uma parcela cancelada.', 400);
   }
@@ -53,6 +55,22 @@ export async function registrarPagamento(req: Request, res: Response) {
   }
   if (parcelaExistente.emprestimo.status === 'CANCELADO') {
     throw new AppError('Não é possível registrar pagamento em um empréstimo cancelado.', 400);
+  }
+
+  // Trava de digitação: não deixa registrar um valor maior do que a parcela
+  // realmente deve (ex: digitar 1000 por engano numa parcela de 50). Se um
+  // dia existir a necessidade de pagar várias parcelas de uma vez, isso pede
+  // uma tela dedicada de "pagamento em lote" — não vale abrir essa brecha
+  // aqui só pra evitar essa validação.
+  const saldoDevedorAtual = Number(parcelaExistente.valorAtualizado) - Number(parcelaExistente.valorPago);
+  if (dados.valorPago > saldoDevedorAtual) {
+    throw new AppError(
+      `Valor maior que o saldo devedor da parcela (${saldoDevedorAtual.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      })}). Confira o valor digitado.`,
+      400,
+    );
   }
 
   const resultado = await prisma.$transaction(async (tx) => {
@@ -90,6 +108,26 @@ export async function registrarPagamento(req: Request, res: Response) {
       },
     });
 
+    // Comprovante de pagamento é opcional (nem sempre o cliente paga com o
+    // Pix dele — às vezes é a mãe ou outra pessoa — mas quando tem algo pra
+    // anexar como prova, fica registrado aqui).
+    if (req.file) {
+      await tx.documento.create({
+        data: {
+          clienteId: parcelaExistente.emprestimo.clienteId,
+          emprestimoId: parcelaExistente.emprestimoId,
+          pagamentoId: pagamento.id,
+          tipo: 'COMPROVANTE_PAGAMENTO',
+          nomeOriginal: req.file.originalname,
+          nomeArquivo: req.file.filename,
+          caminhoArquivo: req.file.path,
+          mimeType: req.file.mimetype,
+          tamanhoBytes: req.file.size,
+          enviadoPorId: req.usuario?.sub,
+        },
+      });
+    }
+
     // Marca notificacoes pendentes dessa parcela como lidas (pagamento ja foi conferido)
     await tx.notificacao.updateMany({
       where: { parcelaId: dados.parcelaId, lida: false },
@@ -111,7 +149,7 @@ export async function registrarPagamento(req: Request, res: Response) {
       });
     }
 
-    return { parcela: parcelaFinal, pagamento };
+    return { parcela: parcelaFinal, pagamentoId: pagamento.id };
   });
 
   // Pagamento pode ter quitado o empréstimo (conta pra classificação "bom")
@@ -135,7 +173,15 @@ export async function registrarPagamento(req: Request, res: Response) {
     detalhes: { valorPago: dados.valorPago, formaPagamento: dados.formaPagamento },
   });
 
-  res.status(201).json(resultado);
+  const pagamentoCompleto = await prisma.pagamento.findUnique({
+    where: { id: resultado.pagamentoId },
+    include: {
+      registradoPor: { select: { id: true, nome: true } },
+      documentos: true,
+    },
+  });
+
+  res.status(201).json({ parcela: resultado.parcela, pagamento: pagamentoCompleto });
 }
 
 export async function listarHistoricoPagamentos(req: Request, res: Response) {
@@ -150,6 +196,13 @@ export async function listarHistoricoPagamentos(req: Request, res: Response) {
       ...(dataInicio ? { gte: new Date(String(dataInicio)) } : {}),
       ...(dataFim ? { lte: new Date(String(dataFim)) } : {}),
     };
+  }
+
+  // Operador só vê pagamentos de clientes da própria carteira; admin vê
+  // tudo (ou filtra por ?carteiraId=). Ver escopoCarteira.ts.
+  const escopo = escopoCarteiraCliente(req);
+  if (Object.keys(escopo).length > 0) {
+    where.cliente = escopo;
   }
 
   const pagamentos = await prisma.pagamento.findMany({
