@@ -1,0 +1,65 @@
+name: fox-prime
+
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-foxprime}
+      MYSQL_USER: ${MYSQL_USER:-foxprime}
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?defina MYSQL_PASSWORD no .env}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?defina MYSQL_ROOT_PASSWORD no .env}"
+    volumes:
+      - db_data:/var/lib/mysql
+    ports:
+      # Exposto no host só pra facilitar a primeira migration (ver README).
+      # Pode remover esse mapeamento depois — o backend acessa o banco pela
+      # rede interna do Docker independente disso.
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://${MYSQL_USER:-foxprime}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-foxprime}
+      NODE_ENV: production
+      PORT: 3333
+      JWT_SECRET: "${JWT_SECRET:?defina JWT_SECRET no .env (gere com openssl rand -hex 32)}"
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:?defina ENCRYPTION_KEY no .env (gere com openssl rand -hex 32)}"
+      HASH_KEY: "${HASH_KEY:?defina HASH_KEY no .env (gere com openssl rand -hex 32)}"
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      UPLOAD_DIR: /app/uploads
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      VENCIMENTO_CRON: ${VENCIMENTO_CRON:-*/15 * * * *}
+      ADMIN_SEED_EMAIL: ${ADMIN_SEED_EMAIL:-admin@foxprime.com}
+      ADMIN_SEED_SENHA: ${ADMIN_SEED_SENHA:-}
+    volumes:
+      - uploads_data:/app/uploads
+    ports:
+      - "3333:3333"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3333/api}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
+volumes:
+  db_data:
+  uploads_data:

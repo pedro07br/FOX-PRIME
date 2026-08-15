@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@theme {
+  /* Paleta dourado/preto da marca Fox Prime (a partir da logo oficial).
+     brand-600 é o tom principal usado em botões e links sobre fundo
+     branco — calibrado para manter contraste AA (~5.2:1) com texto branco
+     e com fundo branco nos dois sentidos. */
+  --color-brand-50: #fbf6e8;
+  --color-brand-100: #f3e6bf;
+  --color-brand-200: #e8d28e;
+  --color-brand-500: #a8801f;
+  --color-brand-600: #8a6614;
+  --color-brand-700: #6e5010;
+
+  /* Sidebar/header: preto quase puro (igual ao fundo da logo) com realce
+     dourado no item ativo. Centralizado aqui de propósito — pra ajustar a
+     identidade visual no futuro basta mudar estes valores. */
+  --color-sidebar: #0a0a0a;
+  --color-sidebar-hover: #1a1712;
+  --color-sidebar-active: #221c0e;
+  --color-sidebar-border: #262220;
+  --color-sidebar-text: #a39a8c;
+  --color-sidebar-text-active: #e0b93d;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #f4f5f7;
+  color: #111827;
+  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+}

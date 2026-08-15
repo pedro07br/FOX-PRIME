@@ -1,0 +1,76 @@
+import { Prisma } from '@prisma/client';
+import { NextFunction, Request, Response } from 'express';
+import { MulterError } from 'multer';
+import { ZodError } from 'zod';
+import { AppError } from '../utils/errors';
+
+/**
+ * Traduz erros conhecidos do Prisma para mensagens amigáveis, em vez de
+ * deixar vazar um erro 500 genérico quando, por exemplo, um CPF duplicado
+ * é cadastrado ou um cliente com empréstimos vinculados é excluído.
+ */
+// Traduz nomes de coluna internos (inclusive as colunas *Hash usadas para
+// indexar campos cifrados) para o nome que faz sentido pro usuário.
+const NOME_AMIGAVEL_CAMPO: Record<string, string> = {
+  cpfHash: 'CPF',
+  emailHash: 'e-mail',
+  telefoneHash: 'telefone',
+  email: 'e-mail',
+  cpf: 'CPF',
+};
+
+function tratarErroPrisma(err: Prisma.PrismaClientKnownRequestError) {
+  switch (err.code) {
+    case 'P2002': {
+      const colunas = (err.meta?.target as string[] | undefined) || [];
+      const campos = colunas.map((c) => NOME_AMIGAVEL_CAMPO[c] || c).join(', ') || 'campo único';
+      return { status: 409, mensagem: `Já existe um registro com o mesmo valor em: ${campos}.` };
+    }
+    case 'P2003':
+      return {
+        status: 409,
+        mensagem: 'Não é possível concluir esta ação porque existem registros vinculados (empréstimos, parcelas ou pagamentos).',
+      };
+    case 'P2025':
+      return { status: 404, mensagem: 'Registro não encontrado.' };
+    default:
+      return { status: 400, mensagem: 'Não foi possível concluir a operação no banco de dados.' };
+  }
+}
+
+export function errorMiddleware(
+  err: unknown,
+  _req: Request,
+  res: Response,
+  _next: NextFunction,
+) {
+  if (err instanceof AppError) {
+    return res.status(err.statusCode).json({
+      erro: err.message,
+      detalhes: err.details,
+    });
+  }
+
+  if (err instanceof ZodError) {
+    return res.status(400).json({
+      erro: 'Dados inválidos.',
+      detalhes: err.issues,
+    });
+  }
+
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    const { status, mensagem } = tratarErroPrisma(err);
+    return res.status(status).json({ erro: mensagem });
+  }
+
+  if (err instanceof MulterError) {
+    const mensagem =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Arquivo maior que o limite permitido.'
+        : 'Não foi possível processar o arquivo enviado.';
+    return res.status(400).json({ erro: mensagem });
+  }
+
+  console.error('[ERRO NAO TRATADO]', err);
+  return res.status(500).json({ erro: 'Erro interno do servidor.' });
+}

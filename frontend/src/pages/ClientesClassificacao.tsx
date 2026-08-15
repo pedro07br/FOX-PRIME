@@ -1,0 +1,176 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, ApiError } from '../lib/api';
+import { PageHeader } from '../components/PageHeader';
+import { Tabs } from '../components/Tabs';
+import { ClassificacaoBadge } from '../components/StatusBadge';
+import { classificacaoClienteLabel } from '../lib/format';
+import { useAuth } from '../context/AuthContext';
+import type { Cliente, ClassificacaoCliente } from '../types';
+
+const FILTROS: { id: ClassificacaoCliente | ''; label: string }[] = [
+  { id: '', label: 'Todos' },
+  { id: 'BOM', label: 'Bons clientes' },
+  { id: 'RUIM', label: 'Clientes ruins' },
+  { id: 'NEUTRO', label: 'Neutros' },
+];
+
+export default function ClientesClassificacao() {
+  const { usuario } = useAuth();
+  const isAdmin = usuario?.role === 'ADMIN';
+
+  const [filtro, setFiltro] = useState<ClassificacaoCliente | ''>('');
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [contagens, setContagens] = useState<Record<'BOM' | 'RUIM' | 'NEUTRO', number>>({
+    BOM: 0,
+    RUIM: 0,
+    NEUTRO: 0,
+  });
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvandoId, setSalvandoId] = useState<string | null>(null);
+
+  async function carregarLista() {
+    setCarregando(true);
+    setErro(null);
+    try {
+      const params = new URLSearchParams({ tamanhoPagina: '100' });
+      if (filtro) params.set('classificacao', filtro);
+      const resposta = await api.get<{ dados: Cliente[] }>(`/clientes?${params.toString()}`);
+      setClientes(resposta.dados);
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : 'Não foi possível carregar os clientes.');
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function carregarContagens() {
+    try {
+      const [bom, ruim, neutro] = await Promise.all([
+        api.get<{ total: number }>('/clientes?classificacao=BOM&tamanhoPagina=1'),
+        api.get<{ total: number }>('/clientes?classificacao=RUIM&tamanhoPagina=1'),
+        api.get<{ total: number }>('/clientes?classificacao=NEUTRO&tamanhoPagina=1'),
+      ]);
+      setContagens({ BOM: bom.total, RUIM: ruim.total, NEUTRO: neutro.total });
+    } catch {
+      // resumo é só um complemento visual — não bloqueia a tela por falha aqui
+    }
+  }
+
+  useEffect(() => {
+    carregarContagens();
+  }, []);
+
+  useEffect(() => {
+    carregarLista();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtro]);
+
+  async function handleClassificacaoManual(clienteId: string, valor: string) {
+    setSalvandoId(clienteId);
+    try {
+      await api.patch(`/clientes/${clienteId}/classificacao`, {
+        classificacaoManual: valor === '' ? null : (valor as ClassificacaoCliente),
+      });
+      await Promise.all([carregarLista(), carregarContagens()]);
+    } catch (err) {
+      alert(err instanceof ApiError ? err.message : 'Não foi possível atualizar a classificação.');
+    } finally {
+      setSalvandoId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Clientes bons e ruins"
+        subtitle="Classificação de relacionamento — recompense quem paga em dia, sinalize quem não deve mais operar com a empresa"
+      />
+
+      <div className="grid grid-cols-3 gap-4">
+        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">Bons clientes</p>
+          <p className="mt-1 text-2xl font-semibold text-emerald-600">{contagens.BOM}</p>
+        </div>
+        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">Clientes ruins</p>
+          <p className="mt-1 text-2xl font-semibold text-red-600">{contagens.RUIM}</p>
+        </div>
+        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">Neutros (sem histórico suficiente)</p>
+          <p className="mt-1 text-2xl font-semibold text-gray-600">{contagens.NEUTRO}</p>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
+        <Tabs tabs={FILTROS.map((f) => ({ id: f.id || 'TODOS', label: f.label }))} ativa={filtro || 'TODOS'} onChange={(id) => setFiltro(id === 'TODOS' ? '' : (id as ClassificacaoCliente))} />
+
+        <table className="w-full text-sm">
+          <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <tr>
+              <th className="px-4 py-3">Código</th>
+              <th className="px-4 py-3">Nome</th>
+              <th className="px-4 py-3">CPF</th>
+              <th className="px-4 py-3">Classificação</th>
+              {isAdmin && <th className="px-4 py-3">Ajuste manual</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {carregando ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-400">Carregando...</td>
+              </tr>
+            ) : erro ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-red-600">{erro}</td>
+              </tr>
+            ) : clientes.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-6 text-center text-gray-400">Nenhum cliente encontrado nesse filtro.</td>
+              </tr>
+            ) : (
+              clientes.map((cliente) => (
+                <tr key={cliente.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3 text-gray-500">#{cliente.codigo}</td>
+                  <td className="px-4 py-3">
+                    <Link to={`/clientes/${cliente.id}`} className="font-medium text-brand-600 hover:underline">
+                      {cliente.nomeCompleto}
+                    </Link>
+                  </td>
+                  <td className="px-4 py-3 text-gray-600">{cliente.cpf}</td>
+                  <td className="px-4 py-3">
+                    {cliente.classificacao && (
+                      <ClassificacaoBadge
+                        classificacao={cliente.classificacao}
+                        label={classificacaoClienteLabel[cliente.classificacao]}
+                      />
+                    )}
+                    {cliente.classificacaoManual && (
+                      <span className="ml-1.5 text-xs text-gray-400">(manual)</span>
+                    )}
+                  </td>
+                  {isAdmin && (
+                    <td className="px-4 py-3">
+                      <select
+                        disabled={salvandoId === cliente.id}
+                        value={cliente.classificacaoManual ?? ''}
+                        onChange={(e) => handleClassificacaoManual(cliente.id, e.target.value)}
+                        className="rounded-lg border border-gray-300 px-2 py-1 text-xs disabled:opacity-60"
+                      >
+                        <option value="">Automática</option>
+                        <option value="BOM">Forçar: Bom</option>
+                        <option value="RUIM">Forçar: Ruim</option>
+                        <option value="NEUTRO">Forçar: Neutro</option>
+                      </select>
+                    </td>
+                  )}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

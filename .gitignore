@@ -1,0 +1,5 @@
+# Segredos do docker-compose (gerados a partir de .env.example)
+.env
+
+# Cada pacote já ignora o que é dele (node_modules, dist, uploads...) nos
+# próprios backend/.gitignore e frontend/.gitignore.

@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, ApiError } from '../lib/api';
+import { formatData, formatMoeda } from '../lib/format';
+import { PageHeader } from '../components/PageHeader';
+import type { Emprestimo } from '../types';
+
+function diasDesde(data: string): number {
+  const ms = Date.now() - new Date(data).getTime();
+  return Math.max(0, Math.floor(ms / (1000 * 60 * 60 * 24)));
+}
+
+export default function Liberacao() {
+  const [emprestimos, setEmprestimos] = useState<Emprestimo[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .get<Emprestimo[]>('/emprestimos?status=EM_ANALISE')
+      .then(setEmprestimos)
+      .catch((err) => {
+        setErro(err instanceof ApiError ? err.message : 'Não foi possível carregar os empréstimos pendentes.');
+      })
+      .finally(() => setCarregando(false));
+  }, []);
+
+  const totalPendente = emprestimos.reduce((soma, e) => soma + Number(e.valorLiberado), 0);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Liberação"
+        subtitle="Empréstimos pendentes — aguardando o anexo do comprovante de pagamento pra serem ativados"
+      />
+
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+          <p className="text-xs text-gray-500">Pendentes de liberação</p>
+          <p className="text-2xl font-semibold text-amber-600">{emprestimos.length}</p>
+        </div>
+        <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+          <p className="text-xs text-gray-500">Valor total pendente</p>
+          <p className="text-2xl font-semibold text-gray-900">{formatMoeda(totalPendente)}</p>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <table className="w-full text-sm">
+          <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <tr>
+              <th className="px-4 py-3">Nº</th>
+              <th className="px-4 py-3">Cliente</th>
+              <th className="px-4 py-3">Pacote</th>
+              <th className="px-4 py-3">Valor</th>
+              <th className="px-4 py-3">Contratado em</th>
+              <th className="px-4 py-3">Aguardando há</th>
+              <th className="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {carregando ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-6 text-center text-gray-400">Carregando...</td>
+              </tr>
+            ) : erro ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-6 text-center text-red-600">{erro}</td>
+              </tr>
+            ) : emprestimos.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-6 text-center text-gray-400">
+                  Nenhum empréstimo pendente de liberação — tudo em dia.
+                </td>
+              </tr>
+            ) : (
+              emprestimos.map((emp) => {
+                const dias = diasDesde(emp.createdAt);
+                return (
+                  <tr key={emp.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3">
+                      <Link to={`/emprestimos/${emp.id}`} className="font-medium text-brand-600 hover:underline">
+                        #{emp.numero}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-gray-700">{emp.cliente?.nomeCompleto}</td>
+                    <td className="px-4 py-3 text-gray-600">
+                      {typeof emp.pacote === 'object' && emp.pacote && 'nome' in emp.pacote ? emp.pacote.nome : '-'}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600">{formatMoeda(emp.valorLiberado)}</td>
+                    <td className="px-4 py-3 text-gray-600">{formatData(emp.dataContratacao)}</td>
+                    <td className={`px-4 py-3 font-medium ${dias >= 2 ? 'text-red-600' : 'text-amber-600'}`}>
+                      {dias === 0 ? 'Hoje' : `${dias} dia(s)`}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <Link to={`/emprestimos/${emp.id}`} className="text-xs font-medium text-brand-600 hover:underline">
+                        Anexar comprovante
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

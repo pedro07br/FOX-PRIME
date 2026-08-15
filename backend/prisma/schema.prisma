@@ -1,0 +1,370 @@
+// Schema do banco de dados - Sistema de Gestao de Emprestimos (Fox Prime)
+// MySQL + Prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================================
+// Usuarios e permissoes
+// ==========================================================
+
+enum Role {
+  ADMIN
+  OPERADOR
+}
+
+model Usuario {
+  id           String    @id @default(cuid())
+  nome         String
+  // E-mail fica cifrado (AES-256-GCM); emailHash (HMAC) é o que garante
+  // unicidade e permite localizar o usuário no login.
+  email        String    @db.Text
+  emailHash    String    @unique
+  senhaHash    String
+  role         Role      @default(OPERADOR)
+  ativo        Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  documentosEnviados Documento[]     @relation("DocumentoEnviadoPor")
+  emprestimosCriados Emprestimo[]    @relation("EmprestimoCriadoPor")
+  pagamentosRegistrados Pagamento[]  @relation("PagamentoRegistradoPor")
+  logs               LogAuditoria[]
+
+  @@map("usuarios")
+}
+
+// ==========================================================
+// Clientes
+// ==========================================================
+
+enum ClassificacaoCliente {
+  NEUTRO
+  BOM
+  RUIM
+}
+
+model Cliente {
+  id             String   @id @default(cuid())
+  codigo         Int      @unique @default(autoincrement())
+  nomeCompleto   String   // não cifrado: precisa de busca parcial (contains) e aparece em toda a UI
+
+  // --- Campos sensíveis, cifrados em repouso (AES-256-GCM) ---
+  // cpf/telefone também têm uma coluna *Hash (HMAC) só para permitir
+  // localizar o registro por busca exata e garantir unicidade do CPF —
+  // o hash não é reversível, então não expõe o valor original.
+  cpf            String   @db.Text
+  cpfHash        String   @unique
+  rg             String?  @db.Text
+  dataNascimento String?  @db.Text // armazenado cifrado como ISO date string
+  telefone       String?  @db.Text
+  telefoneHash   String?
+  whatsapp       String?  @db.Text
+  email          String?  @db.Text
+  cep            String?  @db.Text
+  endereco       String?  @db.Text
+  numero         String?  @db.Text
+  complemento    String?  @db.Text
+  renda          String?  @db.Text // armazenado cifrado como string
+  observacoes    String?  @db.Text
+
+  // --- Campos não sensíveis isoladamente: ficam em texto plano para
+  // permitir filtros/relatórios agregados sem precisar decifrar tudo ---
+  bairro         String?
+  cidade         String?
+  estado         String?
+  profissao      String?
+
+  // --- Classificação de relacionamento (cliente bom/ruim) ---
+  // `classificacaoAutomatica` é recalculada pelo sistema (ver
+  // classificacaoCliente.service.ts) com base no histórico de atrasos e
+  // empréstimos quitados. `classificacaoManual`, quando preenchida, tem
+  // prioridade sobre a automática (permite um admin corrigir/forçar o
+  // valor). A classificação "efetiva" (a que a UI deve mostrar) é
+  // `classificacaoManual ?? classificacaoAutomatica`.
+  classificacaoAutomatica ClassificacaoCliente  @default(NEUTRO)
+  classificacaoManual     ClassificacaoCliente?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  documentos  Documento[]
+  emprestimos Emprestimo[]
+  pagamentos  Pagamento[]
+  notificacoes Notificacao[]
+
+  @@index([nomeCompleto])
+  @@index([telefoneHash])
+  @@index([classificacaoAutomatica])
+  @@index([classificacaoManual])
+  @@map("clientes")
+}
+
+// ==========================================================
+// Documentos do cliente
+// ==========================================================
+
+enum TipoDocumento {
+  IDENTIFICACAO
+  CPF
+  COMPROVANTE_RESIDENCIA
+  COMPROVANTE_RENDA
+  CONTRATO
+  COMPLEMENTAR
+  // Comprovante de que o valor do empréstimo foi enviado ao cliente (print
+  // ou PDF do Pix/transferência/etc). É o que libera o empréstimo do estado
+  // "pendente" para "ativo" — ver Emprestimo.status e o endpoint dedicado
+  // POST /emprestimos/:id/comprovante.
+  COMPROVANTE_LIBERACAO
+  OUTRO
+}
+
+model Documento {
+  id             String        @id @default(cuid())
+  clienteId      String
+  cliente        Cliente       @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  // Preenchido quando o documento é o comprovante de liberação de um
+  // empréstimo específico (em vez de um documento genérico do cliente).
+  emprestimoId   String?
+  emprestimo     Emprestimo?   @relation(fields: [emprestimoId], references: [id], onDelete: Cascade)
+  tipo           TipoDocumento
+  nomeOriginal   String
+  nomeArquivo    String
+  caminhoArquivo String
+  mimeType       String?
+  tamanhoBytes   Int?
+  enviadoPorId   String?
+  enviadoPor     Usuario?      @relation("DocumentoEnviadoPor", fields: [enviadoPorId], references: [id])
+  observacoes    String?       @db.Text
+  createdAt      DateTime      @default(now())
+
+  @@index([clienteId])
+  @@index([emprestimoId])
+  @@map("documentos")
+}
+
+// ==========================================================
+// Emprestimos
+// ==========================================================
+
+enum TipoJuros {
+  SIMPLES
+  COMPOSTO
+}
+
+enum TipoContrato {
+  MENSAL // parcelas mensais
+  DIARIO // parcelas diárias — foco em pagamento por diária, com horário de vencimento próprio
+}
+
+enum StatusEmprestimo {
+  EM_ANALISE
+  ATIVO
+  QUITADO
+  ATRASADO
+  CANCELADO
+}
+
+enum FormaPagamento {
+  DINHEIRO
+  PIX
+  TRANSFERENCIA
+  BOLETO
+  CARTAO
+  OUTRO
+}
+
+model Emprestimo {
+  id                 String           @id @default(cuid())
+  numero             Int              @unique @default(autoincrement())
+  clienteId          String
+  cliente            Cliente          @relation(fields: [clienteId], references: [id])
+  valorSolicitado    Decimal          @db.Decimal(12, 2)
+  valorLiberado      Decimal          @db.Decimal(12, 2)
+  taxaJuros          Decimal          @db.Decimal(6, 3) // percentual, ex: 5.000 = 5%
+  tipoJuros          TipoJuros        @default(SIMPLES)
+  tipoContrato       TipoContrato     @default(MENSAL)
+  pacoteId           String?
+  pacote             PacoteEmprestimo? @relation(fields: [pacoteId], references: [id])
+  quantidadeParcelas Int
+  valorParcela       Decimal          @db.Decimal(12, 2)
+  valorTotal         Decimal          @db.Decimal(12, 2) // principal + juros
+  dataContratacao    DateTime
+  dataLiberacao      DateTime?
+  primeiroVencimento DateTime
+  horaLimitePagamento String          @default("18:00") // HH:mm, aplicado a cada parcela
+  multaAtrasoPercentual    Decimal    @default(2.0) @db.Decimal(6, 3) // multa fixa aplicada uma vez ao atrasar, em %
+  jurosAtrasoDiaPercentual Decimal    @default(0.033) @db.Decimal(6, 3) // juros de mora ao dia, em %
+  formaPagamento     FormaPagamento   @default(PIX)
+  // Todo empréstimo nasce EM_ANALISE ("pendente de liberação" na UI) — só
+  // passa a ATIVO quando alguém anexa o comprovante de que o valor foi
+  // enviado ao cliente (POST /emprestimos/:id/comprovante). Isso é reforçado
+  // no controller (criarEmprestimo sempre força EM_ANALISE, ignorando
+  // qualquer status enviado na criação), não só aqui no default.
+  status             StatusEmprestimo @default(EM_ANALISE)
+  observacoes        String?          @db.Text
+  criadoPorId        String?
+  criadoPor          Usuario?         @relation("EmprestimoCriadoPor", fields: [criadoPorId], references: [id])
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  parcelas     Parcela[]
+  pagamentos   Pagamento[]
+  notificacoes Notificacao[]
+  documentos   Documento[]
+
+  @@index([clienteId])
+  @@index([status])
+  @@index([pacoteId])
+  @@map("emprestimos")
+}
+
+// ==========================================================
+// Pacotes de empréstimo (catálogo)
+// ==========================================================
+
+// Modelos pré-definidos de empréstimo (ex: "Empréstimo R$500 - 10x diário"),
+// seguindo as políticas da empresa. Todo empréstimo novo referencia um
+// pacote — é o pacote que define valor, juros, quantidade de parcelas, tipo
+// de contrato e horário-limite; o formulário de novo empréstimo não aceita
+// mais esses valores digitados livremente (ver emprestimo.controller.ts:
+// criarEmprestimo deriva tudo isso a partir do pacote escolhido, no
+// servidor, ignorando qualquer valor equivalente enviado pelo cliente).
+model PacoteEmprestimo {
+  id                       String       @id @default(cuid())
+  nome                     String
+  descricao                String?      @db.Text
+  valorPrincipal           Decimal      @db.Decimal(12, 2)
+  taxaJuros                Decimal      @db.Decimal(6, 3)
+  tipoJuros                TipoJuros    @default(SIMPLES)
+  quantidadeParcelas       Int
+  tipoContrato             TipoContrato @default(MENSAL)
+  horaLimitePagamento      String       @default("18:00") // HH:mm, aplicado a cada parcela dos empréstimos desse pacote
+  multaAtrasoPercentual    Decimal      @default(2.0) @db.Decimal(6, 3)
+  jurosAtrasoDiaPercentual Decimal      @default(0.033) @db.Decimal(6, 3)
+  ativo                    Boolean      @default(true)
+  createdAt                DateTime     @default(now())
+  updatedAt                DateTime     @updatedAt
+
+  emprestimos Emprestimo[]
+
+  @@map("pacotes_emprestimo")
+}
+
+// ==========================================================
+// Parcelas
+// ==========================================================
+
+enum StatusParcela {
+  PENDENTE
+  PAGO
+  ATRASADO
+  PARCIAL
+  CANCELADO
+}
+
+model Parcela {
+  id                  String        @id @default(cuid())
+  emprestimoId        String
+  emprestimo          Emprestimo    @relation(fields: [emprestimoId], references: [id], onDelete: Cascade)
+  numero              Int           // numero da parcela dentro do emprestimo (1, 2, 3...)
+  dataVencimento      DateTime      // data (sem hora) do vencimento
+  horaLimite          String        @default("18:00") // HH:mm
+  valorPrevisto        Decimal       @db.Decimal(12, 2)
+  valorPago            Decimal       @default(0) @db.Decimal(12, 2)
+  jurosAtraso          Decimal       @default(0) @db.Decimal(12, 2)
+  valorAtualizado       Decimal      @db.Decimal(12, 2) // valorPrevisto + jurosAtraso
+  dataPagamento        DateTime?
+  status               StatusParcela @default(PENDENTE)
+  diasAtraso           Int           @default(0)
+  notificacaoAtrasoEnviada Boolean   @default(false)
+  observacoes          String?       @db.Text
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  pagamentos   Pagamento[]
+  notificacoes Notificacao[]
+
+  @@index([emprestimoId])
+  @@index([status])
+  @@index([dataVencimento])
+  @@map("parcelas")
+}
+
+// ==========================================================
+// Pagamentos
+// ==========================================================
+
+model Pagamento {
+  id              String         @id @default(cuid())
+  parcelaId       String
+  parcela         Parcela        @relation(fields: [parcelaId], references: [id])
+  emprestimoId    String
+  emprestimo      Emprestimo     @relation(fields: [emprestimoId], references: [id])
+  clienteId       String
+  cliente         Cliente        @relation(fields: [clienteId], references: [id])
+  valorPago       Decimal        @db.Decimal(12, 2)
+  dataPagamento   DateTime
+  formaPagamento  FormaPagamento
+  observacao      String?        @db.Text
+  registradoPorId String
+  registradoPor   Usuario        @relation("PagamentoRegistradoPor", fields: [registradoPorId], references: [id])
+  createdAt       DateTime       @default(now())
+
+  @@index([parcelaId])
+  @@index([emprestimoId])
+  @@index([clienteId])
+  @@map("pagamentos")
+}
+
+// ==========================================================
+// Notificacoes / Alertas
+// ==========================================================
+
+enum TipoNotificacao {
+  VENCIMENTO_PROXIMO
+  PAGAMENTO_NAO_REGISTRADO
+  PAGAMENTO_REGISTRADO
+}
+
+model Notificacao {
+  id           String          @id @default(cuid())
+  tipo         TipoNotificacao
+  clienteId    String
+  cliente      Cliente         @relation(fields: [clienteId], references: [id])
+  emprestimoId String
+  emprestimo   Emprestimo      @relation(fields: [emprestimoId], references: [id])
+  parcelaId    String
+  parcela      Parcela         @relation(fields: [parcelaId], references: [id])
+  mensagem     String
+  lida         Boolean         @default(false)
+  createdAt    DateTime        @default(now())
+
+  @@index([lida])
+  @@index([parcelaId])
+  @@map("notificacoes")
+}
+
+// ==========================================================
+// Auditoria
+// ==========================================================
+
+model LogAuditoria {
+  id         String   @id @default(cuid())
+  usuarioId  String?
+  usuario    Usuario? @relation(fields: [usuarioId], references: [id])
+  acao       String   // ex: CREATE_CLIENTE, UPDATE_PARCELA, REGISTER_PAGAMENTO
+  entidade   String   // ex: Cliente, Emprestimo, Parcela
+  entidadeId String
+  detalhes   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entidade, entidadeId])
+  @@map("logs_auditoria")
+}

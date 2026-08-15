@@ -1,0 +1,237 @@
+import { Request, Response } from 'express';
+import { z } from 'zod';
+import { prisma } from '../config/prisma';
+import { NotFoundError } from '../utils/errors';
+import { registrarLog } from '../services/auditoria.service';
+import {
+  descriptografarCliente,
+  hashParaBuscaDigitos,
+  prepararClienteParaSalvar,
+} from '../services/clienteCripto.service';
+import {
+  classificacaoEfetiva,
+  recalcularClassificacaoCliente,
+  type ClassificacaoCliente,
+} from '../services/classificacaoCliente.service';
+import { apenasDigitos } from '../utils/crypto';
+import { validarCPF } from '../utils/validators';
+
+const clienteSchema = z.object({
+  nomeCompleto: z.string().min(3),
+  cpf: z.string().refine(validarCPF, { message: 'CPF inválido.' }),
+  rg: z.string().optional(),
+  dataNascimento: z.coerce.date().optional(),
+  telefone: z.string().optional(),
+  whatsapp: z.string().optional(),
+  email: z.string().email().optional().or(z.literal('')),
+  cep: z.string().optional(),
+  endereco: z.string().optional(),
+  numero: z.string().optional(),
+  complemento: z.string().optional(),
+  bairro: z.string().optional(),
+  cidade: z.string().optional(),
+  estado: z.string().optional(),
+  profissao: z.string().optional(),
+  renda: z.coerce.number().optional(),
+  observacoes: z.string().optional(),
+});
+
+/**
+ * Busca de clientes com campos cifrados:
+ * - nome: continua "contains" (busca parcial), pois não é cifrado.
+ * - código: se o termo for um número inteiro, tenta bater com o código.
+ * - CPF/telefone: como estão cifrados, só é possível busca EXATA (via hash),
+ *   não busca parcial. Ex: buscar "123" não encontra um telefone que termina
+ *   em 123 — é preciso digitar o CPF ou telefone completo.
+ */
+const CLASSIFICACOES_VALIDAS: ClassificacaoCliente[] = ['NEUTRO', 'BOM', 'RUIM'];
+
+export async function listarClientes(req: Request, res: Response) {
+  const busca = String(req.query.busca ?? '').trim();
+  const pagina = Math.max(1, Number(req.query.pagina ?? 1));
+  const tamanhoPagina = Math.min(100, Number(req.query.tamanhoPagina ?? 20));
+  const classificacaoFiltro = String(req.query.classificacao ?? '').toUpperCase();
+
+  const condicoesBusca: Record<string, unknown>[] = [];
+
+  if (busca) {
+    condicoesBusca.push({ nomeCompleto: { contains: busca } });
+
+    if (/^\d+$/.test(busca)) {
+      condicoesBusca.push({ codigo: Number(busca) });
+    }
+
+    const digitos = apenasDigitos(busca);
+    if (digitos.length >= 8) {
+      const hash = hashParaBuscaDigitos(digitos);
+      condicoesBusca.push({ cpfHash: hash });
+      condicoesBusca.push({ telefoneHash: hash });
+    }
+  }
+
+  // A classificação "efetiva" é manual (quando definida) OU automática —
+  // então filtrar por ela exige checar as duas colunas.
+  const andConditions: Record<string, unknown>[] = [];
+  if (condicoesBusca.length > 0) andConditions.push({ OR: condicoesBusca });
+  if (CLASSIFICACOES_VALIDAS.includes(classificacaoFiltro as ClassificacaoCliente)) {
+    andConditions.push({
+      OR: [
+        { classificacaoManual: classificacaoFiltro },
+        { AND: [{ classificacaoManual: null }, { classificacaoAutomatica: classificacaoFiltro }] },
+      ],
+    });
+  }
+
+  const where = andConditions.length > 0 ? { AND: andConditions } : {};
+
+  const [clientes, total] = await Promise.all([
+    prisma.cliente.findMany({
+      where,
+      orderBy: { nomeCompleto: 'asc' },
+      skip: (pagina - 1) * tamanhoPagina,
+      take: tamanhoPagina,
+    }),
+    prisma.cliente.count({ where }),
+  ]);
+
+  res.json({
+    dados: clientes.map((c) => {
+      const decifrado = descriptografarCliente(c);
+      return { ...decifrado, classificacao: classificacaoEfetiva(c) };
+    }),
+    total,
+    pagina,
+    tamanhoPagina,
+  });
+}
+
+export async function obterCliente(req: Request, res: Response) {
+  const cliente = await prisma.cliente.findUnique({
+    where: { id: req.params.id },
+    include: {
+      documentos: { orderBy: { createdAt: 'desc' } },
+      emprestimos: { orderBy: { createdAt: 'desc' } },
+    },
+  });
+
+  if (!cliente) throw new NotFoundError('Cliente');
+
+  const parcelas = await prisma.parcela.findMany({
+    where: { emprestimo: { clienteId: cliente.id } },
+  });
+
+  // Recalcula (e persiste) a classificação automática ao abrir o perfil —
+  // além de reagir aos eventos que já disparam o recálculo (pagamento, job
+  // de vencimento, mudança de status), isso também "cura" registros antigos
+  // que ainda não tinham passado por nenhum desses gatilhos.
+  const classificacaoAutomatica = await recalcularClassificacaoCliente(cliente.id);
+
+  const totalEmprestado = cliente.emprestimos.reduce((s, e) => s + Number(e.valorLiberado), 0);
+  const totalPago = parcelas.reduce((s, p) => s + Number(p.valorPago), 0);
+  const totalEmAberto = parcelas
+    .filter((p) => p.status !== 'PAGO' && p.status !== 'CANCELADO')
+    .reduce((s, p) => s + (Number(p.valorAtualizado) - Number(p.valorPago)), 0);
+
+  res.json({
+    ...descriptografarCliente(cliente),
+    classificacao: classificacaoEfetiva({ ...cliente, classificacaoAutomatica }),
+    resumoFinanceiro: {
+      totalEmprestado,
+      totalPago,
+      totalEmAberto,
+      parcelasPagas: parcelas.filter((p) => p.status === 'PAGO').length,
+      parcelasPendentes: parcelas.filter((p) => p.status === 'PENDENTE').length,
+      parcelasAtrasadas: parcelas.filter((p) => p.status === 'ATRASADO').length,
+    },
+  });
+}
+
+export async function criarCliente(req: Request, res: Response) {
+  const dados = clienteSchema.parse(req.body);
+
+  const paraSalvar = prepararClienteParaSalvar({ ...dados, email: dados.email || null });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cliente = await prisma.cliente.create({ data: paraSalvar as any });
+
+  await registrarLog({
+    usuarioId: req.usuario?.sub,
+    acao: 'CREATE_CLIENTE',
+    entidade: 'Cliente',
+    entidadeId: cliente.id,
+  });
+
+  res.status(201).json({ ...descriptografarCliente(cliente), classificacao: classificacaoEfetiva(cliente) });
+}
+
+export async function atualizarCliente(req: Request, res: Response) {
+  const dados = clienteSchema.partial().parse(req.body);
+
+  const clienteExistente = await prisma.cliente.findUnique({ where: { id: req.params.id } });
+  if (!clienteExistente) throw new NotFoundError('Cliente');
+
+  const paraSalvar = prepararClienteParaSalvar(dados);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cliente = await prisma.cliente.update({
+    where: { id: req.params.id },
+    data: paraSalvar as any,
+  });
+
+  await registrarLog({
+    usuarioId: req.usuario?.sub,
+    acao: 'UPDATE_CLIENTE',
+    entidade: 'Cliente',
+    entidadeId: cliente.id,
+    detalhes: { camposAlterados: Object.keys(dados) }, // não logamos os valores em si (dados sensíveis)
+  });
+
+  res.json({ ...descriptografarCliente(cliente), classificacao: classificacaoEfetiva(cliente) });
+}
+
+/**
+ * Ajusta (ou limpa) a sobreposição manual da classificação de um cliente.
+ * Passar `classificacaoManual: null` volta a classificação a depender só
+ * do cálculo automático.
+ */
+const classificacaoManualSchema = z.object({
+  classificacaoManual: z.enum(['NEUTRO', 'BOM', 'RUIM']).nullable(),
+});
+
+export async function atualizarClassificacaoManual(req: Request, res: Response) {
+  const { classificacaoManual } = classificacaoManualSchema.parse(req.body);
+
+  const clienteExistente = await prisma.cliente.findUnique({ where: { id: req.params.id } });
+  if (!clienteExistente) throw new NotFoundError('Cliente');
+
+  const cliente = await prisma.cliente.update({
+    where: { id: req.params.id },
+    data: { classificacaoManual },
+  });
+
+  await registrarLog({
+    usuarioId: req.usuario?.sub,
+    acao: 'UPDATE_CLASSIFICACAO_CLIENTE',
+    entidade: 'Cliente',
+    entidadeId: cliente.id,
+    detalhes: { classificacaoManual },
+  });
+
+  res.json({ ...descriptografarCliente(cliente), classificacao: classificacaoEfetiva(cliente) });
+}
+
+export async function removerCliente(req: Request, res: Response) {
+  const cliente = await prisma.cliente.findUnique({ where: { id: req.params.id } });
+  if (!cliente) throw new NotFoundError('Cliente');
+
+  await prisma.cliente.delete({ where: { id: req.params.id } });
+
+  await registrarLog({
+    usuarioId: req.usuario?.sub,
+    acao: 'DELETE_CLIENTE',
+    entidade: 'Cliente',
+    entidadeId: req.params.id,
+  });
+
+  res.status(204).send();
+}
