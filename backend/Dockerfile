@@ -42,6 +42,13 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/dist ./dist
+# prisma/seed.ts roda via `tsx` direto contra o TypeScript original (não
+# passa pelo `tsc`/dist — ver rootDir em tsconfig.json), e importa arquivos
+# de dentro de src/ (ex: utils/crypto.ts). Sem copiar src/ pra cá, `npm run
+# seed` falha em produção com "Cannot find module" mesmo o resto do backend
+# funcionando normalmente (que roda só a partir de dist/).
+COPY --from=build /app/src ./src
+COPY --from=build /app/tsconfig.json ./
 COPY docker-entrypoint.sh ./
 
 RUN chmod +x docker-entrypoint.sh \
