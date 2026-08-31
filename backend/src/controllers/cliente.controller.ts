@@ -11,6 +11,7 @@ import {
 import {
   classificacaoEfetiva,
   recalcularClassificacaoCliente,
+  recalcularClassificacaoClientes,
   type ClassificacaoCliente,
 } from '../services/classificacaoCliente.service';
 import { apenasDigitos } from '../utils/crypto';
@@ -243,6 +244,53 @@ export async function atualizarClassificacaoManual(req: Request, res: Response) 
   });
 
   res.json({ ...descriptografarCliente(cliente), classificacao: classificacaoEfetiva(cliente) });
+}
+
+/**
+ * Recalcula a classificação automática (bom/ruim/neutro) de todos os
+ * clientes de uma vez.
+ *
+ * A classificação normalmente é mantida em dia por gatilhos pontuais
+ * (pagamento registrado, job de vencimento, mudança manual de status de
+ * empréstimo/parcela — ver classificacaoCliente.service.ts), e a tela de
+ * detalhe do cliente também recalcula sempre que é aberta. Esse endpoint
+ * existe como uma rede de segurança manual: cobre qualquer cliente que por
+ * algum motivo não tenha passado por nenhum desses gatilhos (dado antigo,
+ * importação, etc.) sem precisar abrir um por um — útil especialmente antes
+ * de auditar a tela "Clientes bons/ruins", que lê o valor já calculado em
+ * vez de recalcular na hora (recalcular a lista inteira a cada carregamento
+ * seria caro).
+ */
+export async function recalcularTodasClassificacoes(req: Request, res: Response) {
+  const escopo = escopoCarteiraCliente(req);
+  const clientes = await prisma.cliente.findMany({
+    where: escopo,
+    select: { id: true },
+  });
+
+  await recalcularClassificacaoClientes(clientes.map((c) => c.id));
+
+  const [bom, ruim, neutro] = await Promise.all([
+    prisma.cliente.count({
+      where: { AND: [escopo, { OR: [{ classificacaoManual: 'BOM' }, { AND: [{ classificacaoManual: null }, { classificacaoAutomatica: 'BOM' }] }] }] },
+    }),
+    prisma.cliente.count({
+      where: { AND: [escopo, { OR: [{ classificacaoManual: 'RUIM' }, { AND: [{ classificacaoManual: null }, { classificacaoAutomatica: 'RUIM' }] }] }] },
+    }),
+    prisma.cliente.count({
+      where: { AND: [escopo, { OR: [{ classificacaoManual: 'NEUTRO' }, { AND: [{ classificacaoManual: null }, { classificacaoAutomatica: 'NEUTRO' }] }] }] },
+    }),
+  ]);
+
+  await registrarLog({
+    usuarioId: req.usuario?.sub,
+    acao: 'RECALCULAR_CLASSIFICACOES',
+    entidade: 'Cliente',
+    entidadeId: 'TODOS',
+    detalhes: { totalClientes: clientes.length, bom, ruim, neutro },
+  });
+
+  res.json({ totalClientes: clientes.length, bom, ruim, neutro });
 }
 
 export async function removerCliente(req: Request, res: Response) {

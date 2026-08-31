@@ -2,7 +2,7 @@ import { Router } from 'express';
 import * as pagamentoController from '../controllers/pagamento.controller';
 import { autenticar } from '../middlewares/auth.middleware';
 import { permitir } from '../middlewares/permission.middleware';
-import { upload } from '../middlewares/upload.middleware';
+import { upload, validarAssinaturaArquivo } from '../middlewares/upload.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
@@ -20,6 +20,7 @@ router.post(
   '/',
   permitir('ADMIN', 'OPERADOR'),
   upload.single('arquivo'),
+  validarAssinaturaArquivo,
   asyncHandler(pagamentoController.registrarPagamento),
 );
 

@@ -43,7 +43,7 @@ export async function listarUsuarios(_req: Request, res: Response) {
 export async function criarUsuario(req: Request, res: Response) {
   const dados = usuarioSchema.parse(req.body);
 
-  const senhaHash = await bcrypt.hash(dados.senha, 10);
+  const senhaHash = await bcrypt.hash(dados.senha, 12);
   const emailNormalizado = normalizarEmail(dados.email);
 
   const usuario = await prisma.usuario.create({
@@ -109,7 +109,7 @@ export async function atualizarUsuario(req: Request, res: Response) {
 
   await verificarNaoRemoveUltimoAdmin(usuarioExistente, dados);
 
-  const senhaHash = dados.senha ? await bcrypt.hash(dados.senha, 10) : undefined;
+  const senhaHash = dados.senha ? await bcrypt.hash(dados.senha, 12) : undefined;
 
   const usuario = await prisma.usuario.update({
     where: { id: req.params.id },

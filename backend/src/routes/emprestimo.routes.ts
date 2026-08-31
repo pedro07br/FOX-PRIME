@@ -2,7 +2,7 @@ import { Router } from 'express';
 import * as emprestimoController from '../controllers/emprestimo.controller';
 import { autenticar } from '../middlewares/auth.middleware';
 import { permitir } from '../middlewares/permission.middleware';
-import { upload } from '../middlewares/upload.middleware';
+import { upload, validarAssinaturaArquivo } from '../middlewares/upload.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
@@ -24,6 +24,7 @@ router.patch(
 router.post(
   '/:id/comprovante',
   upload.single('arquivo'),
+  validarAssinaturaArquivo,
   asyncHandler(emprestimoController.anexarComprovanteLiberacao),
 );
 

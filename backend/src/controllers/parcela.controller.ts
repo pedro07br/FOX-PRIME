@@ -4,6 +4,7 @@ import { prisma } from '../config/prisma';
 import { AppError, NotFoundError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
 import { descriptografarCliente } from '../services/clienteCripto.service';
+import { recalcularClassificacaoCliente } from '../services/classificacaoCliente.service';
 import { dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
 
 export async function listarParcelas(req: Request, res: Response) {
@@ -99,7 +100,10 @@ const atualizarSchema = z.object({
 export async function atualizarParcela(req: Request, res: Response) {
   const dados = atualizarSchema.parse(req.body);
 
-  const parcela = await prisma.parcela.findUnique({ where: { id: req.params.id } });
+  const parcela = await prisma.parcela.findUnique({
+    where: { id: req.params.id },
+    include: { emprestimo: { select: { clienteId: true } } },
+  });
   if (!parcela) throw new NotFoundError('Parcela');
 
   // Uma parcela que já recebeu pagamento (total ou parcial) não pode voltar
@@ -115,6 +119,15 @@ export async function atualizarParcela(req: Request, res: Response) {
     where: { id: req.params.id },
     data: dados,
   });
+
+  // Cancelar (ou qualquer outra mudança manual de status) pode mudar se essa
+  // parcela ainda conta para a regra "RUIM" (que ignora parcela cancelada —
+  // ver classificacaoCliente.service.ts). Sem isso, cancelar a única parcela
+  // que tinha 3+ dias de atraso deixava o cliente preso em "ruim" mesmo
+  // depois de cancelada.
+  if (dados.status && dados.status !== parcela.status) {
+    await recalcularClassificacaoCliente(parcela.emprestimo.clienteId);
+  }
 
   await registrarLog({
     usuarioId: req.usuario?.sub,

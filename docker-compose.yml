@@ -13,10 +13,12 @@ services:
     volumes:
       - db_data:/var/lib/mysql
     ports:
-      # Exposto no host só pra facilitar a primeira migration (ver README).
-      # Pode remover esse mapeamento depois — o backend acessa o banco pela
-      # rede interna do Docker independente disso.
-      - "3306:3306"
+      # Só em localhost (127.0.0.1) — dá pra rodar a primeira migration e
+      # inspecionar o banco direto da própria máquina/servidor (ver README),
+      # mas ninguém de fora consegue bater nessa porta pela internet. O
+      # backend acessa o banco pela rede interna do Docker independente
+      # disso (nunca passa por essa porta mapeada).
+      - "127.0.0.1:3306:3306"
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
@@ -47,7 +49,11 @@ services:
     volumes:
       - uploads_data:/app/uploads
     ports:
-      - "3333:3333"
+      # Só em localhost — em produção, quem fala com o backend de fora é o
+      # Caddy (ver serviço abaixo), pela rede interna do Docker, não por
+      # essa porta. Mantido mapeado assim (em vez de removido) pra dar pra
+      # testar a API direto (curl/Postman) rodando no próprio servidor.
+      - "127.0.0.1:3333:3333"
 
   frontend:
     build:
@@ -58,8 +64,36 @@ services:
     depends_on:
       - backend
     ports:
-      - "8080:80"
+      # Mesma lógica do backend acima: só localhost, quem serve o site pra
+      # internet é o Caddy.
+      - "127.0.0.1:8080:80"
+
+  # Único serviço com porta pública (80/443) — HTTPS automático via Let's
+  # Encrypt, roteando /api pro backend e o resto pro frontend, os dois só
+  # pela rede interna do Docker (ver Caddyfile na raiz). Sem isso, o site
+  # ficaria em HTTP puro — inaceitável pra um sistema que lida com senha,
+  # CPF e dado financeiro. Se você preferir terminar HTTPS em outro lugar
+  # (ex: Cloudflare na frente, ou um load balancer gerenciado do provedor de
+  # hospedagem), pode remover este serviço e voltar a expor frontend/backend
+  # diretamente — mas aí o TLS precisa vir de algum lugar antes de ir pro ar.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - frontend
+    environment:
+      DOMAIN: "${DOMAIN:?defina DOMAIN no .env — o domínio real, com DNS já apontando pro IP deste servidor (ex: app.suaempresa.com.br)}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
 
 volumes:
   db_data:
   uploads_data:
+  caddy_data:
+  caddy_config:

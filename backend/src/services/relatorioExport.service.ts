@@ -53,6 +53,22 @@ function distribuirLargura(colunas: ColunaRelatorio[], larguraUtil: number): num
 }
 
 /**
+ * Neutraliza "CSV/Excel formula injection" (CWE-1236): campos de texto que
+ * vêm de dado digitado pelo cliente (nome, observações...) podem conter um
+ * valor começando com `=`, `+`, `-`, `@` ou tab — o Excel/LibreOffice/Google
+ * Sheets trata célula assim como fórmula ao ABRIR o arquivo, mesmo a gente
+ * nunca tendo gravado uma fórmula de verdade (é o próprio programa que
+ * reinterpreta o texto). Um "nome" tipo `=HYPERLINK("http://...")` ou pior
+ * (DDE, chamada de comando) rodaria na máquina de quem abrir o relatório
+ * exportado. Prefixar com apóstrofo é a mitigação padrão: força a célula a
+ * ser lida como texto puro, nunca como fórmula, sem mudar o que aparece
+ * visualmente pra quem olha a planilha.
+ */
+function sanitizarCelulaTexto(valor: string): string {
+  return /^[=+\-@\t\r]/.test(valor) ? `'${valor}` : valor;
+}
+
+/**
  * Gera um PDF tabular (paisagem — mais espaço horizontal pra relatórios com
  * bastante coluna) e envia direto na resposta HTTP via stream.
  */
@@ -155,7 +171,7 @@ export async function gerarXlsxTabela(res: Response, nomeArquivo: string, tabela
       } else if (col.formato === 'data') {
         linhaFormatada[col.chave] = valor instanceof Date ? valor : new Date(String(valor));
       } else {
-        linhaFormatada[col.chave] = String(valor);
+        linhaFormatada[col.chave] = sanitizarCelulaTexto(String(valor));
       }
     }
     sheet.addRow(linhaFormatada);

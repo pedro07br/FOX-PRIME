@@ -3,7 +3,7 @@ import * as clienteController from '../controllers/cliente.controller';
 import * as documentoController from '../controllers/documento.controller';
 import { autenticar } from '../middlewares/auth.middleware';
 import { permitir } from '../middlewares/permission.middleware';
-import { upload } from '../middlewares/upload.middleware';
+import { upload, validarAssinaturaArquivo } from '../middlewares/upload.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
@@ -23,6 +23,14 @@ router.patch(
   permitir('ADMIN'),
   asyncHandler(clienteController.atualizarClassificacaoManual),
 );
+// Recalcula bom/ruim/neutro de todos os clientes de uma vez — rede de
+// segurança manual para além dos gatilhos automáticos (ver comentário no
+// controller). Rota fixa, sem conflito com "/:id" (métodos diferentes).
+router.post(
+  '/recalcular-classificacoes',
+  permitir('ADMIN'),
+  asyncHandler(clienteController.recalcularTodasClassificacoes),
+);
 router.delete('/:id', permitir('ADMIN'), asyncHandler(clienteController.removerCliente));
 
 // Documentos do cliente
@@ -31,6 +39,7 @@ router.post(
   '/:clienteId/documentos',
   permitir('ADMIN', 'OPERADOR'),
   upload.single('arquivo'),
+  validarAssinaturaArquivo,
   asyncHandler(documentoController.uploadDocumento),
 );
 

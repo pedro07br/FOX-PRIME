@@ -25,7 +25,7 @@ async function main() {
   // uma única vez aqui no terminal.
   const senhaGeradaAutomaticamente = !process.env.ADMIN_SEED_SENHA;
   const senha = process.env.ADMIN_SEED_SENHA || gerarSenhaAleatoria();
-  const senhaHash = await bcrypt.hash(senha, 10);
+  const senhaHash = await bcrypt.hash(senha, 12);
 
   const admin = await prisma.usuario.create({
     data: {

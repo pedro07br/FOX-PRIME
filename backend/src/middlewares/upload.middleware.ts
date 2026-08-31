@@ -1,9 +1,10 @@
 import fs from 'fs';
 import multer, { FileFilterCallback } from 'multer';
 import path from 'path';
-import { Request } from 'express';
+import { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env';
 import { AppError } from '../utils/errors';
+import { assinaturaBinariaValida } from '../utils/fileSignature';
 
 const uploadDir = env.UPLOAD_DIR;
 
@@ -12,10 +13,11 @@ if (!fs.existsSync(uploadDir)) {
 }
 
 // Allowlist de documentos aceitos (identidade, comprovantes, contratos).
-// Validar extensão + mimetype barra a grande maioria dos uploads maliciosos
-// "óbvios" (.exe, .sh, .php disfarçado). Não é uma verificação de conteúdo
-// real (magic bytes) — para elevar ainda mais a segurança no futuro, vale
-// adicionar uma checagem de assinatura binária do arquivo.
+// Extensão + mimetype barram a grande maioria dos uploads maliciosos
+// "óbvios" (.exe, .sh, .php disfarçado), mas os dois vêm do que quem está
+// enviando informa (é só renomear o arquivo e forjar o Content-Type da
+// parte multipart) — por isso `validarAssinaturaArquivo` abaixo confere os
+// bytes reais do arquivo já salvo, que não dá pra forjar da mesma forma.
 const EXTENSOES_PERMITIDAS = new Set(['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx']);
 const MIME_TYPES_PERMITIDOS = new Set([
   'application/pdf',
@@ -54,3 +56,31 @@ export const upload = multer({
   fileFilter,
   limits: { fileSize: env.MAX_UPLOAD_SIZE_MB * 1024 * 1024 },
 });
+
+/**
+ * Roda DEPOIS de `upload.single('arquivo')` (o arquivo já está salvo em
+ * disco nesse ponto) — confere se o conteúdo real bate com a extensão
+ * declarada (ver utils/fileSignature.ts). Se não bater, apaga o arquivo
+ * (não deixa lixo rejeitado no disco) e recusa a requisição. Quando o campo
+ * de arquivo é opcional (ex: comprovante de pagamento) e ninguém anexou
+ * nada, `req.file` nem existe — nesse caso não há o que checar, segue.
+ */
+export function validarAssinaturaArquivo(req: Request, _res: Response, next: NextFunction) {
+  if (!req.file) return next();
+
+  const ext = path.extname(req.file.filename).toLowerCase();
+
+  if (!assinaturaBinariaValida(req.file.path, ext)) {
+    fs.unlink(req.file.path, () => {
+      // Falha ao apagar não deve travar a resposta de erro — só registra.
+    });
+    return next(
+      new AppError(
+        'O conteúdo do arquivo não corresponde ao tipo declarado. Confira se o arquivo não está corrompido ou renomeado incorretamente.',
+        400,
+      ),
+    );
+  }
+
+  next();
+}

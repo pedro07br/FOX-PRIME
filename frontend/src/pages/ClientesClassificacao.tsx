@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { PageHeader } from '../components/PageHeader';
 import { Tabs } from '../components/Tabs';
 import { ClassificacaoBadge } from '../components/StatusBadge';
+import { IconRefresh } from '../components/icons';
 import { classificacaoClienteLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import type { Cliente, ClassificacaoCliente } from '../types';
@@ -29,6 +30,7 @@ export default function ClientesClassificacao() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [salvandoId, setSalvandoId] = useState<string | null>(null);
+  const [recalculando, setRecalculando] = useState(false);
 
   async function carregarLista() {
     setCarregando(true);
@@ -81,11 +83,37 @@ export default function ClientesClassificacao() {
     }
   }
 
+  async function handleRecalcularTudo() {
+    setRecalculando(true);
+    try {
+      await api.post('/clientes/recalcular-classificacoes');
+      await Promise.all([carregarLista(), carregarContagens()]);
+    } catch (err) {
+      alert(err instanceof ApiError ? err.message : 'Não foi possível recalcular as classificações.');
+    } finally {
+      setRecalculando(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Clientes bons e ruins"
         subtitle="Classificação de relacionamento — recompense quem paga em dia, sinalize quem não deve mais operar com a empresa"
+        actions={
+          isAdmin && (
+            <button
+              type="button"
+              onClick={handleRecalcularTudo}
+              disabled={recalculando}
+              title="A classificação é atualizada automaticamente a cada pagamento, atraso ou mudança de status — use isto só se algo parecer desatualizado."
+              className="flex items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-60"
+            >
+              <IconRefresh className={`h-4 w-4 ${recalculando ? 'animate-spin' : ''}`} />
+              {recalculando ? 'Recalculando...' : 'Recalcular agora'}
+            </button>
+          )
+        }
       />
 
       <div className="grid grid-cols-3 gap-4">

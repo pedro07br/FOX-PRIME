@@ -1,0 +1,46 @@
+# Caddy é o único serviço exposto publicamente (portas 80/443) — recebe HTTPS
+# automático (certificado Let's Encrypt emitido e renovado sozinho, sem
+# configuração manual) e encaminha internamente pra frontend/backend, que
+# ficam só na rede interna do Docker (ver docker-compose.yml).
+#
+# {$DOMAIN} vem da variável de ambiente DOMAIN (definida no .env da raiz) —
+# precisa ser o domínio real, já apontando pro IP deste servidor (registro
+# DNS tipo A), senão o Caddy não consegue emitir o certificado.
+{$DOMAIN} {
+	encode gzip
+
+	# HSTS + CSP — as duas únicas camadas de header de segurança que ainda
+	# faltavam (X-Content-Type-Options/X-Frame-Options/Referrer-Policy já
+	# vêm do nginx do frontend e do helmet() do backend; ver README). Como o
+	# Caddy agora é a borda pública única, faz sentido centralizar as duas
+	# aqui em vez de duplicar em nginx.conf e no Express.
+	header {
+		# Força HTTPS no navegador por 1 ano (inclusive em subdomínios) mesmo
+		# se alguém digitar http:// da próxima vez — sem isso, só o redirect
+		# automático do Caddy protege, e só depois da PRIMEIRA visita seguir
+		# esse redirect.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+		# connect-src inclui viacep.com.br: é a API pública (sem chave) que
+		# o cadastro de cliente chama direto do navegador pra autocompletar
+		# endereço a partir do CEP (ver frontend/src/lib/cep.ts) — sem essa
+		# exceção, o CSP bloquearia essa chamada. style-src precisa de
+		# 'unsafe-inline' porque componentes de gráfico (Recharts) e estilo
+		# inline via prop do React usam a propriedade `style` diretamente;
+		# script-src continua estrito (só 'self', sem inline nem eval).
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://viacep.com.br; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	}
+
+	# Tudo que começa com /api vai pro backend — o mesmo domínio serve
+	# frontend e API, então o navegador nunca faz requisição cross-origin
+	# (evita toda a categoria de dor de cabeça de CORS em produção).
+	handle /api/* {
+		reverse_proxy backend:3333
+	}
+
+	# Resto (o site em si) vai pro container do frontend (nginx + arquivos
+	# estáticos do build do Vite).
+	handle {
+		reverse_proxy frontend:80
+	}
+}
