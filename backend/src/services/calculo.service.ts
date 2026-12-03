@@ -15,13 +15,16 @@
  * criação), então cada operação pode ter condições diferentes.
  */
 
-export type TipoJuros = 'SIMPLES' | 'COMPOSTO';
+// SIMPLES/COMPOSTO: taxaJuros é % POR PARCELA.
+// TOTAL: taxaJuros é % sobre o valor emprestado, cobrado uma vez no contrato
+// inteiro (100 = o cliente paga 2x o valor), dividido igualmente nas parcelas.
+export type TipoJuros = 'SIMPLES' | 'COMPOSTO' | 'TOTAL';
 export type TipoContrato = 'MENSAL' | 'DIARIO';
 export type TipoMultaHora = 'FIXO' | 'PERCENTUAL';
 
 export interface DadosCalculoEmprestimo {
   valorLiberado: number;
-  taxaJuros: number; // percentual, ex: 5 = 5%
+  taxaJuros: number; // percentual, ex: 5 = 5% (por parcela, ou sobre o total se tipoJuros = TOTAL)
   tipoJuros: TipoJuros;
   quantidadeParcelas: number;
 }
@@ -55,7 +58,10 @@ export function calcularValorTotalEmprestimo(
 
   let valorTotal: number;
 
-  if (tipoJuros === 'COMPOSTO') {
+  if (tipoJuros === 'TOTAL') {
+    // Juros total sobre o valor, independente do número de parcelas: M = C * (1 + i)
+    valorTotal = valorLiberado * (1 + taxaJuros / 100);
+  } else if (tipoJuros === 'COMPOSTO') {
     // Juros compostos ao longo das parcelas: M = C * (1 + i)^n
     valorTotal = valorLiberado * Math.pow(1 + taxaJuros / 100, quantidadeParcelas);
   } else {

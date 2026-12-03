@@ -65,6 +65,32 @@ describe('calcularValorTotalEmprestimo', () => {
     expect(composto.valorTotal).toBe(500);
   });
 
+  it('juros total: M = C * (1 + i), sem depender do número de parcelas', () => {
+    // Exemplo do Pedro: 650 com juros total de 100% (2x) em 24 parcelas.
+    const resultado = calcularValorTotalEmprestimo({
+      valorLiberado: 650,
+      taxaJuros: 100,
+      tipoJuros: 'TOTAL',
+      quantidadeParcelas: 24,
+    });
+    expect(resultado.valorTotal).toBe(1300);
+    expect(resultado.valorJuros).toBe(650);
+    expect(resultado.valorParcela).toBe(54.17);
+
+    // As parcelas somam exatamente o total: a última absorve o arredondamento.
+    const parcelas = gerarCronogramaParcelas({
+      quantidadeParcelas: 24,
+      valorParcela: resultado.valorParcela,
+      valorTotal: resultado.valorTotal,
+      primeiroVencimento: new Date('2026-12-07T00:00:00.000Z'),
+      horaLimite: '20:00',
+      tipoContrato: 'DIARIO',
+    });
+    expect(parcelas.slice(0, 23).every((p) => p.valorPrevisto === 54.17)).toBe(true);
+    expect(parcelas[23].valorPrevisto).toBe(54.09);
+    expect(round2(parcelas.reduce((s, p) => s + p.valorPrevisto, 0))).toBe(1300);
+  });
+
   it('rejeita quantidade de parcelas <= 0', () => {
     expect(() =>
       calcularValorTotalEmprestimo({ valorLiberado: 1000, taxaJuros: 5, tipoJuros: 'SIMPLES', quantidadeParcelas: 0 }),

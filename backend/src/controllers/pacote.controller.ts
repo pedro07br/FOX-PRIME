@@ -16,8 +16,8 @@ const pacoteSchema = z.object({
   nome: z.string().min(2),
   descricao: z.string().optional(),
   valorPrincipal: z.coerce.number().positive(),
-  taxaJuros: z.coerce.number().min(0),
-  tipoJuros: z.enum(['SIMPLES', 'COMPOSTO']).default('SIMPLES'),
+  taxaJuros: z.coerce.number().min(0).max(9999.9999, 'Taxa de juros acima do limite (9.999,9999%).'),
+  tipoJuros: z.enum(['SIMPLES', 'COMPOSTO', 'TOTAL']).default('SIMPLES'),
   quantidadeParcelas: z.coerce.number().int().positive().max(999),
   tipoContrato: z.enum(['MENSAL', 'DIARIO']).default('MENSAL'),
   horaLimitePagamento: z.string().regex(/^\d{2}:\d{2}$/).default('18:00'),
@@ -41,7 +41,7 @@ const pacoteSchema = z.object({
 function calcularResumo(dados: {
   valorPrincipal: number;
   taxaJuros: number;
-  tipoJuros: 'SIMPLES' | 'COMPOSTO';
+  tipoJuros: 'SIMPLES' | 'COMPOSTO' | 'TOTAL';
   quantidadeParcelas: number;
 }) {
   const resultado = calcularValorTotalEmprestimo({
@@ -79,7 +79,7 @@ function validarTeto(resumo: { valorTotalEstimado: number }) {
   }
 }
 
-function comResumo<T extends { valorPrincipal: unknown; taxaJuros: unknown; tipoJuros: 'SIMPLES' | 'COMPOSTO'; quantidadeParcelas: number }>(
+function comResumo<T extends { valorPrincipal: unknown; taxaJuros: unknown; tipoJuros: 'SIMPLES' | 'COMPOSTO' | 'TOTAL'; quantidadeParcelas: number }>(
   pacote: T,
 ) {
   const resumo = calcularResumo({

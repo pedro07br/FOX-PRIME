@@ -222,6 +222,7 @@ model Documento {
 enum TipoJuros {
   SIMPLES
   COMPOSTO
+  TOTAL // taxaJuros = % sobre o valor no contrato inteiro (100 = paga 2x)
 }
 
 enum TipoContrato {
