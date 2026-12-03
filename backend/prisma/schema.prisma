@@ -261,7 +261,7 @@ model Emprestimo {
   cliente            Cliente          @relation(fields: [clienteId], references: [id])
   valorSolicitado    Decimal          @db.Decimal(12, 2)
   valorLiberado      Decimal          @db.Decimal(12, 2)
-  taxaJuros          Decimal          @db.Decimal(6, 3) // percentual, ex: 5.000 = 5%
+  taxaJuros          Decimal          @db.Decimal(8, 4) // percentual, ex: 4.1656 = 4,1656%
   tipoJuros          TipoJuros        @default(SIMPLES)
   tipoContrato       TipoContrato     @default(MENSAL)
   pacoteId           String?
@@ -273,8 +273,8 @@ model Emprestimo {
   dataLiberacao      DateTime?
   primeiroVencimento DateTime
   horaLimitePagamento String          @default("18:00") // HH:mm, aplicado a cada parcela
-  multaAtrasoPercentual    Decimal    @default(2.0) @db.Decimal(6, 3) // multa fixa aplicada uma vez ao atrasar, em %
-  jurosAtrasoDiaPercentual Decimal    @default(0.033) @db.Decimal(6, 3) // juros de mora ao dia, em %
+  multaAtrasoPercentual    Decimal    @default(2.0) @db.Decimal(8, 4) // multa fixa aplicada uma vez ao atrasar, em %
+  jurosAtrasoDiaPercentual Decimal    @default(0.033) @db.Decimal(8, 4) // juros de mora ao dia, em %
   // Multa por hora de atraso NO MESMO DIA do vencimento: a partir de
   // horaLimitePagamento, soma multaHoraAtrasoValor a cada hora completada
   // (fixo em R$ ou % do saldo devedor, conforme multaHoraAtrasoTipo), até no
@@ -336,13 +336,13 @@ model PacoteEmprestimo {
   nome                     String
   descricao                String?      @db.Text
   valorPrincipal           Decimal      @db.Decimal(12, 2)
-  taxaJuros                Decimal      @db.Decimal(6, 3)
+  taxaJuros                Decimal      @db.Decimal(8, 4)
   tipoJuros                TipoJuros    @default(SIMPLES)
   quantidadeParcelas       Int
   tipoContrato             TipoContrato @default(MENSAL)
   horaLimitePagamento      String       @default("18:00") // HH:mm, aplicado a cada parcela dos empréstimos desse pacote
-  multaAtrasoPercentual    Decimal      @default(2.0) @db.Decimal(6, 3)
-  jurosAtrasoDiaPercentual Decimal      @default(0.033) @db.Decimal(6, 3)
+  multaAtrasoPercentual    Decimal      @default(2.0) @db.Decimal(8, 4)
+  jurosAtrasoDiaPercentual Decimal      @default(0.033) @db.Decimal(8, 4)
   // Ver comentário equivalente em Emprestimo — copiado pro empréstimo na
   // criação, como os demais campos de juros/multa do pacote.
   multaHoraAtrasoTipo        TipoMultaHora @default(FIXO)
