@@ -21,9 +21,16 @@ frontend apenas reflete o que a API permite.
 ## 1. Pacotes de empréstimo
 
 O pacote (`PacoteEmprestimo`, rotas `/api/pacotes`) é a **fonte única das condições
-financeiras** de um contrato. Guarda valor, taxa, tipo de juros (simples ou composto),
-quantidade de parcelas, tipo de contrato (mensal ou diário), horário-limite de pagamento e
-percentuais de multa e mora.
+financeiras** de um contrato. Guarda valor, taxa, tipo de juros, quantidade de parcelas,
+tipo de contrato (mensal ou diário), horário-limite de pagamento e percentuais de multa e mora.
+
+- **Tipos de juros:** `SIMPLES` e `COMPOSTO` usam a taxa como % **por parcela**
+  (total = valor × (1 + taxa × parcelas) ou valor × (1 + taxa)^parcelas). `TOTAL` usa a
+  taxa como % **sobre o valor no contrato inteiro**, sem depender do número de parcelas
+  (total = valor × (1 + taxa)). Ex.: R$ 650 com juros total de 100% (2x) em 24 parcelas dá
+  R$ 1.300, ou 23 parcelas de R$ 54,17 e a última de R$ 54,09. No formulário, o juros total
+  pode ser digitado em % ou como multiplicador (2 = paga o dobro).
+- Taxa, multa e mora aceitam até 4 casas decimais (ex.: 4,1656%).
 
 - Cadastro e edição são exclusivos de ADMIN.
 - A API devolve junto `valorTotalEstimado`, `valorJurosEstimado` e `valorParcelaEstimado`. A
@@ -39,7 +46,7 @@ percentuais de multa e mora.
 
 - `POST /api/emprestimos` exige um cliente e um pacote. Todos os valores financeiros são
   derivados do pacote no servidor; nada do corpo da requisição é usado para isso.
-- O valor total e as parcelas são calculados automaticamente (juros simples ou compostos). A
+- O valor total e as parcelas são calculados automaticamente (juros simples, compostos ou total). A
   última parcela absorve a diferença de arredondamento.
 - **Tipo de contrato:** `MENSAL` gera parcelas mês a mês; `DIARIO` gera parcelas em dias
   corridos, voltado para o modelo de pagamento por diária.

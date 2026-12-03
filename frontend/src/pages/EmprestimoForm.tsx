@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { PageHeader } from '../components/PageHeader';
 import { ClienteSearchSelect } from '../components/ClienteSearchSelect';
-import { formatMoeda, hojeLocalISO, tipoContratoLabel, tipoJurosLabel } from '../lib/format';
+import { formatMoeda, formatTaxaJuros, hojeLocalISO, tipoContratoLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import { IconShield } from '../components/icons';
 import type { Cliente, Emprestimo, FormaPagamento, PacoteEmprestimo } from '../types';
@@ -247,7 +247,7 @@ export default function EmprestimoForm() {
                 <div>
                   <p className="text-xs text-gray-500 dark:text-gray-400">Juros</p>
                   <p className="font-medium text-gray-800 dark:text-gray-200">
-                    {Number(pacoteSelecionado.taxaJuros)}% ({tipoJurosLabel[pacoteSelecionado.tipoJuros]})
+                    {formatTaxaJuros(pacoteSelecionado.taxaJuros, pacoteSelecionado.tipoJuros)}
                   </p>
                 </div>
                 <div>

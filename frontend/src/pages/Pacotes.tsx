@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../lib/api';
 import { PageHeader } from '../components/PageHeader';
 import { IconPlus, IconTrash, IconX } from '../components/icons';
-import { formatMoeda, tipoContratoLabel, tipoMultaHoraLabel } from '../lib/format';
+import { formatMoeda, formatTaxaJuros, multiplicadorJurosTotal, tipoContratoLabel, tipoMultaHoraLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import type { PacoteEmprestimo, TipoContrato, TipoJuros, TipoMultaHora } from '../types';
 
@@ -35,18 +35,24 @@ function calcularPreview(dados: {
   taxaJuros: number;
   tipoJuros: TipoJuros;
   quantidadeParcelas: number;
-}): { valorJuros: number; valorTotal: number; valorParcela: number } | null {
+}): { valorJuros: number; valorTotal: number; valorParcela: number; valorUltimaParcela: number } | null {
   const { valorPrincipal, taxaJuros, tipoJuros, quantidadeParcelas } = dados;
   if (!(valorPrincipal > 0) || !(quantidadeParcelas > 0) || Number.isNaN(taxaJuros)) return null;
 
   const valorTotal =
-    tipoJuros === 'COMPOSTO'
-      ? valorPrincipal * Math.pow(1 + taxaJuros / 100, quantidadeParcelas)
-      : valorPrincipal * (1 + (taxaJuros / 100) * quantidadeParcelas);
+    tipoJuros === 'TOTAL'
+      ? valorPrincipal * (1 + taxaJuros / 100)
+      : tipoJuros === 'COMPOSTO'
+        ? valorPrincipal * Math.pow(1 + taxaJuros / 100, quantidadeParcelas)
+        : valorPrincipal * (1 + (taxaJuros / 100) * quantidadeParcelas);
 
   const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
   const total = round2(valorTotal);
-  return { valorTotal: total, valorJuros: round2(total - valorPrincipal), valorParcela: round2(total / quantidadeParcelas) };
+  const valorParcela = round2(total / quantidadeParcelas);
+  // Igual a gerarCronogramaParcelas: a última parcela absorve o arredondamento
+  // pra soma bater com o total (ex.: 1.300 em 24x = 23 x 54,17 + 54,09).
+  const valorUltimaParcela = round2(total - valorParcela * (quantidadeParcelas - 1));
+  return { valorTotal: total, valorJuros: round2(total - valorPrincipal), valorParcela, valorUltimaParcela };
 }
 
 function ModalPacote({
@@ -80,6 +86,21 @@ function ModalPacote({
   );
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+  // No juros TOTAL, dá pra digitar a taxa (100%) ou o multiplicador (2x);
+  // um atualiza o outro. A taxa é o que vai pro backend.
+  const [multiplicador, setMultiplicador] = useState(() =>
+    form.taxaJuros === '' ? '' : String(multiplicadorJurosTotal(form.taxaJuros)),
+  );
+
+  function alterarTaxa(valor: string) {
+    set('taxaJuros', valor);
+    setMultiplicador(valor === '' ? '' : String(Math.round(multiplicadorJurosTotal(valor) * 10000) / 10000));
+  }
+
+  function alterarMultiplicador(valor: string) {
+    setMultiplicador(valor);
+    set('taxaJuros', valor === '' ? '' : String(Math.round((Number(valor) - 1) * 100 * 10000) / 10000));
+  }
 
   function set<K extends keyof typeof form>(campo: K, valor: (typeof form)[K]) {
     setForm((f) => ({ ...f, [campo]: valor }));
@@ -169,24 +190,40 @@ function ModalPacote({
                 />
               </div>
               <div>
-                <label className={rotulo}>Taxa de juros (% por parcela)</label>
+                <label className={rotulo}>Tipo de juros</label>
+                <select value={form.tipoJuros} onChange={(e) => set('tipoJuros', e.target.value as TipoJuros)} className={campo}>
+                  <option value="SIMPLES">Por parcela (simples)</option>
+                  <option value="COMPOSTO">Por parcela (composto)</option>
+                  <option value="TOTAL">Total sobre o valor</option>
+                </select>
+              </div>
+              <div>
+                <label className={rotulo}>
+                  {form.tipoJuros === 'TOTAL' ? 'Juros total (% sobre o valor)' : 'Taxa de juros (% por parcela)'}
+                </label>
                 <input
                   required
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min="0"
                   value={form.taxaJuros}
-                  onChange={(e) => set('taxaJuros', e.target.value)}
+                  onChange={(e) => alterarTaxa(e.target.value)}
                   className={campo}
                 />
               </div>
-              <div>
-                <label className={rotulo}>Tipo de juros</label>
-                <select value={form.tipoJuros} onChange={(e) => set('tipoJuros', e.target.value as TipoJuros)} className={campo}>
-                  <option value="SIMPLES">Simples</option>
-                  <option value="COMPOSTO">Composto</option>
-                </select>
-              </div>
+              {form.tipoJuros === 'TOTAL' && (
+                <div>
+                  <label className={rotulo}>ou multiplicador (2 = paga o dobro)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="1"
+                    value={multiplicador}
+                    onChange={(e) => alterarMultiplicador(e.target.value)}
+                    className={campo}
+                  />
+                </div>
+              )}
               <div>
                 <label className={rotulo}>Tipo de contrato</label>
                 <select
@@ -223,7 +260,7 @@ function ModalPacote({
                 <label className={rotulo}>Multa de atraso (%, uma vez a partir do 1º dia)</label>
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min="0"
                   value={form.multaAtrasoPercentual}
                   onChange={(e) => set('multaAtrasoPercentual', e.target.value)}
@@ -234,7 +271,7 @@ function ModalPacote({
                 <label className={rotulo}>Juros de mora (% ao dia, a partir do 1º dia)</label>
                 <input
                   type="number"
-                  step="0.001"
+                  step="0.0001"
                   min="0"
                   value={form.jurosAtrasoDiaPercentual}
                   onChange={(e) => set('jurosAtrasoDiaPercentual', e.target.value)}
@@ -258,6 +295,11 @@ function ModalPacote({
                   <div>
                     <p className="text-xs text-gray-500 dark:text-gray-400">Cada parcela</p>
                     <p className="font-semibold text-gray-800 dark:text-gray-200">{formatMoeda(preview.valorParcela)}</p>
+                    {preview.valorUltimaParcela !== preview.valorParcela && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        última: {formatMoeda(preview.valorUltimaParcela)}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -427,7 +469,7 @@ export default function Pacotes() {
                     {p.descricao && <p className="text-xs text-gray-500 dark:text-gray-400">{p.descricao}</p>}
                   </td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatMoeda(p.valorPrincipal)}</td>
-                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{Number(p.taxaJuros)}%</td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatTaxaJuros(p.taxaJuros, p.tipoJuros)}</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{p.quantidadeParcelas}x</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{tipoContratoLabel[p.tipoContrato] ?? p.tipoContrato}</td>
                   <td className="px-4 py-3">

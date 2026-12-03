@@ -3,6 +3,14 @@ export function formatMoeda(valor: string | number | null | undefined): string {
   return numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+// Percentuais (taxa de juros, multa, mora) são gravados com até 4 casas
+// decimais (ex.: 4,1656%). Mostra todas as casas que existirem, sem zeros
+// sobrando: 5 -> "5%", 4.1656 -> "4,1656%".
+export function formatPercentual(valor: string | number | null | undefined): string {
+  const numero = Number(valor ?? 0);
+  return `${numero.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 4 })}%`;
+}
+
 // Datas sem hora (vencimento, contratação, data de pagamento digitada num
 // <input type="date">) são gravadas como meia-noite UTC do dia escolhido
 // ("2026-12-02" -> 2026-12-02T00:00:00.000Z). Formatadas no fuso do
@@ -62,7 +70,24 @@ export const tipoDocumentoLabel: Record<string, string> = {
 export const tipoJurosLabel: Record<string, string> = {
   SIMPLES: 'Simples',
   COMPOSTO: 'Composto',
+  TOTAL: 'Total',
 };
+
+// Multiplicador do valor no juros TOTAL: 100% -> 2 (o cliente paga 2x).
+export function multiplicadorJurosTotal(taxa: string | number): number {
+  return 1 + Number(taxa ?? 0) / 100;
+}
+
+// Texto da taxa conforme o tipo de juros:
+// SIMPLES/COMPOSTO -> "4,1656% por parcela (simples)"
+// TOTAL            -> "100% sobre o valor (2x)"
+export function formatTaxaJuros(taxa: string | number, tipoJuros: string): string {
+  if (tipoJuros === 'TOTAL') {
+    const mult = multiplicadorJurosTotal(taxa).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+    return `${formatPercentual(taxa)} sobre o valor (${mult}x)`;
+  }
+  return `${formatPercentual(taxa)} por parcela (${(tipoJurosLabel[tipoJuros] ?? tipoJuros).toLowerCase()})`;
+}
 
 export const tipoMultaHoraLabel: Record<string, string> = {
   FIXO: 'Valor fixo (R$ por hora)',

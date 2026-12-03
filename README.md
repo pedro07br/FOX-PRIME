@@ -43,7 +43,7 @@ validada no servidor.
 | Área                         | O que faz                                                                                                                                             |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Clientes**                 | Cadastro completo com documentos anexos, busca por nome, CPF ou telefone, e classificação automática (bom, neutro, ruim) pelo histórico de pagamento. |
-| **Pacotes de empréstimo**    | Condições padrão da empresa (valor, taxa, juros simples ou compostos, parcelas, contrato mensal ou diário, multas), com prévia do valor total.        |
+| **Pacotes de empréstimo**    | Condições padrão da empresa (valor, taxa, juros simples, compostos ou total sobre o valor, parcelas, contrato mensal ou diário, multas), com prévia do valor total.        |
 | **Empréstimos**              | Contrato sempre criado a partir de um pacote, cronograma de parcelas gerado automaticamente e renovação vinculada ao contrato anterior.               |
 | **Liberação**                | Fila de contratos pendentes. O empréstimo só fica ativo depois que o comprovante do Pix ou da transferência é anexado.                                |
 | **Pagamentos**               | Pagamento total ou parcial, comprovante opcional e quitação automática do contrato quando todas as parcelas são pagas.                                |

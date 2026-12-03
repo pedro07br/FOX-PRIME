@@ -101,7 +101,7 @@ export interface Documento {
 }
 
 export type StatusEmprestimo = 'EM_ANALISE' | 'ATIVO' | 'QUITADO' | 'ATRASADO' | 'CANCELADO';
-export type TipoJuros = 'SIMPLES' | 'COMPOSTO';
+export type TipoJuros = 'SIMPLES' | 'COMPOSTO' | 'TOTAL';
 export type TipoContrato = 'MENSAL' | 'DIARIO';
 export type TipoMultaHora = 'FIXO' | 'PERCENTUAL';
 export type FormaPagamento = 'DINHEIRO' | 'PIX' | 'TRANSFERENCIA' | 'BOLETO' | 'CARTAO' | 'OUTRO';

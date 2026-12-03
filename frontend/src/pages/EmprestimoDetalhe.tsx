@@ -11,6 +11,7 @@ import {
   tipoContratoLabel,
   tipoDocumentoLabel,
   agoraLocalInput,
+  formatTaxaJuros,
 } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { IconAlertTriangle, IconDownload, IconUpload } from '../components/icons';
@@ -345,7 +346,7 @@ export default function EmprestimoDetalhe() {
         <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
           <p className="text-xs text-gray-500 dark:text-gray-400">Taxa de juros</p>
           <p className="text-lg font-semibold">
-            {Number(emprestimo.taxaJuros)}% ({emprestimo.tipoJuros.toLowerCase()})
+            {formatTaxaJuros(emprestimo.taxaJuros, emprestimo.tipoJuros)}
           </p>
         </div>
       </div>
