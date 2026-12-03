@@ -71,3 +71,16 @@ describe('detectarAlteracoes', () => {
     expect(detectarAlteracoes(atual, { endereco: undefined, motivoAlteracao: 'x', id: 'y' })).toEqual([]);
   });
 });
+
+describe('detectarAlteracoes — documentos só com pontuação diferente', () => {
+  it('não conta como alteração reformatar CPF/telefone/RG/CEP', () => {
+    const atual = { cpf: '11144477735', telefone: '21 98393-2593', rg: '12.345.678-x', cep: '01310100' };
+    const novos = { cpf: '111.444.777-35', telefone: '(21) 98393-2593', rg: '12345678X', cep: '01310-100' };
+    expect(detectarAlteracoes(atual, novos)).toEqual([]);
+  });
+
+  it('conta quando o número muda de verdade', () => {
+    const alteracoes = detectarAlteracoes({ telefone: '21 98393-2593' }, { telefone: '(21) 98393-2594' });
+    expect(alteracoes.map((a) => a.campo)).toEqual(['telefone']);
+  });
+});

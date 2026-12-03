@@ -4,7 +4,7 @@ export function Tabs({
   ativa,
   onChange,
 }: {
-  tabs: { id: string; label: string }[];
+  tabs: { id: string; label: string; comErro?: boolean }[];
   ativa: string;
   onChange: (id: string) => void;
 }) {
@@ -22,6 +22,12 @@ export function Tabs({
           }`}
         >
           {tab.label}
+          {tab.comErro && (
+            <span
+              className="ml-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-middle"
+              title="Há campos com erro nesta aba"
+            />
+          )}
         </button>
       ))}
     </div>

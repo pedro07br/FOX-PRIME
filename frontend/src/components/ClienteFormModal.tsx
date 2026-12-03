@@ -3,6 +3,17 @@ import { api, ApiError } from '../lib/api';
 import { Tabs } from './Tabs';
 import { IconTrash, IconUpload, IconX } from './icons';
 import { buscarEnderecoPorCep } from '../lib/cep';
+import {
+  cpfValido,
+  emailValido,
+  mascaraCEP,
+  mascaraCPF,
+  mascaraRG,
+  mascaraTelefone,
+  rgValido,
+  telefoneValido,
+} from '../lib/documentos';
+import { hojeLocalISO } from '../lib/format';
 import type { Carteira, Cliente, TipoDocumento } from '../types';
 
 const TIPOS_DOCUMENTO: { valor: TipoDocumento; label: string }[] = [
@@ -39,6 +50,57 @@ const CLIENTE_VAZIO = {
   observacoes: '',
 };
 
+type FormCliente = typeof CLIENTE_VAZIO;
+type CampoValidado = 'nomeCompleto' | 'cpf' | 'rg' | 'dataNascimento' | 'telefone' | 'whatsapp' | 'email' | 'cep' | 'estado';
+
+/** Em qual aba cada campo validado fica — pra levar a pessoa até o erro. */
+const ABA_DO_CAMPO: Record<CampoValidado, string> = {
+  nomeCompleto: 'dados',
+  cpf: 'dados',
+  rg: 'dados',
+  dataNascimento: 'dados',
+  telefone: 'dados',
+  whatsapp: 'dados',
+  email: 'dados',
+  cep: 'endereco',
+  estado: 'endereco',
+};
+
+const CAMPOS_VALIDADOS = Object.keys(ABA_DO_CAMPO) as CampoValidado[];
+
+/**
+ * Regras de cada campo — as mesmas do backend (que valida de novo). Campo
+ * opcional vazio não é erro; só o que foi preenchido errado.
+ */
+function validarCampo(campo: CampoValidado, form: FormCliente): string | null {
+  const valor = form[campo].trim();
+  switch (campo) {
+    case 'nomeCompleto':
+      if (!valor) return 'Informe o nome completo.';
+      return valor.length < 3 ? 'Nome muito curto.' : null;
+    case 'cpf':
+      if (!valor) return 'Informe o CPF.';
+      if (valor.replace(/\D/g, '').length < 11) return 'CPF incompleto — são 11 números.';
+      return cpfValido(valor) ? null : 'CPF inválido. Confira os números digitados.';
+    case 'rg':
+      return !valor || rgValido(valor) ? null : 'RG muito curto — confira os números.';
+    case 'dataNascimento':
+      if (!valor) return null;
+      if (valor > hojeLocalISO()) return 'A data de nascimento não pode ser no futuro.';
+      return valor < '1900-01-01' ? 'Data de nascimento inválida.' : null;
+    case 'telefone':
+    case 'whatsapp':
+      if (!valor) return null;
+      return telefoneValido(valor) ? null : 'Número inválido. Informe DDD + número, ex: (21) 98393-2593.';
+    case 'email':
+      return !valor || emailValido(valor) ? null : 'E-mail inválido. Ex: nome@email.com';
+    case 'cep':
+      return !valor || valor.replace(/\D/g, '').length === 8 ? null : 'CEP incompleto — são 8 números.';
+    case 'estado':
+      return !valor || /^[A-Z]{2}$/.test(valor) ? null : 'Use a sigla do estado com 2 letras, ex: RJ.';
+  }
+}
+
 interface DocumentoStaged {
   id: string;
   tipo: TipoDocumento;
@@ -46,17 +108,17 @@ interface DocumentoStaged {
 }
 
 /** Preenche o formulário com o cadastro atual (modo edição). */
-function formDoCliente(cliente: Cliente): typeof CLIENTE_VAZIO {
+function formDoCliente(cliente: Cliente): FormCliente {
   return {
     veiculo: cliente.veiculo ?? '',
     nomeCompleto: cliente.nomeCompleto ?? '',
-    cpf: cliente.cpf ?? '',
-    rg: cliente.rg ?? '',
+    cpf: mascaraCPF(cliente.cpf ?? ''),
+    rg: mascaraRG(cliente.rg ?? ''),
     dataNascimento: cliente.dataNascimento ? String(cliente.dataNascimento).slice(0, 10) : '',
-    telefone: cliente.telefone ?? '',
-    whatsapp: cliente.whatsapp ?? '',
+    telefone: mascaraTelefone(cliente.telefone ?? ''),
+    whatsapp: mascaraTelefone(cliente.whatsapp ?? ''),
     email: cliente.email ?? '',
-    cep: cliente.cep ?? '',
+    cep: mascaraCEP(cliente.cep ?? ''),
     endereco: cliente.endereco ?? '',
     numero: cliente.numero ?? '',
     complemento: cliente.complemento ?? '',
@@ -104,10 +166,26 @@ export function ClienteFormModal({
   const [salvando, setSalvando] = useState(false);
   const [buscandoCep, setBuscandoCep] = useState(false);
   const [erroCep, setErroCep] = useState<string | null>(null);
+  // Campos em que a pessoa já saiu (blur) — o erro só aparece depois disso
+  // (ou ao tentar salvar), pra não ficar vermelho enquanto ainda digita.
+  const [tocados, setTocados] = useState<Set<CampoValidado>>(() => new Set());
 
-  function set<K extends keyof typeof form>(campo: K, valor: (typeof form)[K]) {
+  function set<K extends keyof FormCliente>(campo: K, valor: FormCliente[K]) {
     setForm((f) => ({ ...f, [campo]: valor }));
   }
+
+  function tocar(campo: CampoValidado) {
+    setTocados((t) => (t.has(campo) ? t : new Set(t).add(campo)));
+  }
+
+  /** Erro a mostrar no campo (só depois de tocado). */
+  function erroDe(campo: CampoValidado): string | null {
+    return tocados.has(campo) ? validarCampo(campo, form) : null;
+  }
+
+  const abasComErro = new Set(
+    CAMPOS_VALIDADOS.filter((c) => erroDe(c)).map((c) => ABA_DO_CAMPO[c]),
+  );
 
   /**
    * Busca o endereço assim que o CEP chegar a 8 dígitos e preenche
@@ -116,7 +194,8 @@ export function ClienteFormModal({
    * (não trava nenhum campo), então um CEP não encontrado ou uma API fora
    * do ar não impede de preencher tudo manualmente.
    */
-  async function handleCepChange(valor: string) {
+  async function handleCepChange(digitado: string) {
+    const valor = mascaraCEP(digitado);
     set('cep', valor);
     setErroCep(null);
 
@@ -163,6 +242,21 @@ export function ClienteFormModal({
     e.preventDefault();
     setErro(null);
     setAvisoDocs(null);
+
+    // Confere tudo antes de mandar: se algo estiver errado, marca os campos
+    // e leva a pessoa até a aba do primeiro erro.
+    const comErro = CAMPOS_VALIDADOS.filter((c) => validarCampo(c, form));
+    if (comErro.length > 0) {
+      setTocados(new Set(CAMPOS_VALIDADOS));
+      setAbaAtiva(ABA_DO_CAMPO[comErro[0]]);
+      setErro(
+        comErro.length === 1
+          ? 'Corrija o campo destacado em vermelho antes de salvar.'
+          : `Corrija os ${comErro.length} campos destacados em vermelho antes de salvar.`,
+      );
+      return;
+    }
+
     setSalvando(true);
 
     try {
@@ -226,7 +320,20 @@ export function ClienteFormModal({
 
   const campo =
     'w-full rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none';
+  const campoComErro =
+    'w-full rounded-lg border border-red-400 dark:border-red-500/70 bg-red-50/40 dark:bg-red-900/10 px-3 py-2 text-sm focus:border-red-500 focus:outline-none';
   const rotulo = 'mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300';
+  const obrigatorio = <span className="text-red-500"> *</span>;
+
+  /** Classe do input + mensagem de erro/ajuda logo abaixo. */
+  const classeDe = (c: CampoValidado) => (erroDe(c) ? campoComErro : campo);
+  function ajuda(c: CampoValidado, dica?: string) {
+    const msg = erroDe(c);
+    if (msg) return <p className="mt-1 text-xs text-red-600 dark:text-red-400">{msg}</p>;
+    if (dica) return <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">{dica}</p>;
+    return null;
+  }
+  const cpfOk = form.cpf.length === 14 && cpfValido(form.cpf);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-8">
@@ -244,8 +351,8 @@ export function ClienteFormModal({
           ativa={abaAtiva}
           onChange={setAbaAtiva}
           tabs={[
-            { id: 'dados', label: 'Dados' },
-            { id: 'endereco', label: 'Endereço e veículo' },
+            { id: 'dados', label: 'Dados', comErro: abasComErro.has('dados') },
+            { id: 'endereco', label: 'Endereço e veículo', comErro: abasComErro.has('endereco') },
             ...(editando
               ? []
               : [{ id: 'documentos', label: `Documentos${documentos.length > 0 ? ` (${documentos.length})` : ''}` }]),
@@ -253,7 +360,7 @@ export function ClienteFormModal({
           ]}
         />
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto px-6 py-5">
             {abaAtiva === 'dados' && (
               <div className="grid gap-4 md:grid-cols-2">
@@ -271,33 +378,120 @@ export function ClienteFormModal({
                   </div>
                 )}
                 <div className="md:col-span-2">
-                  <label className={rotulo}>Nome completo</label>
-                  <input required value={form.nomeCompleto} onChange={(e) => set('nomeCompleto', e.target.value)} className={campo} />
+                  <label className={rotulo}>Nome completo{obrigatorio}</label>
+                  <input
+                    value={form.nomeCompleto}
+                    onChange={(e) => set('nomeCompleto', e.target.value)}
+                    onBlur={() => tocar('nomeCompleto')}
+                    autoComplete="off"
+                    className={classeDe('nomeCompleto')}
+                  />
+                  {ajuda('nomeCompleto')}
                 </div>
                 <div>
-                  <label className={rotulo}>CPF</label>
-                  <input required value={form.cpf} onChange={(e) => set('cpf', e.target.value)} className={campo} placeholder="000.000.000-00" />
+                  <label className={rotulo}>CPF{obrigatorio}</label>
+                  <div className="relative">
+                    <input
+                      value={form.cpf}
+                      onChange={(e) => set('cpf', mascaraCPF(e.target.value))}
+                      onBlur={() => tocar('cpf')}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={14}
+                      placeholder="000.000.000-00"
+                      className={classeDe('cpf')}
+                    />
+                    {cpfOk && (
+                      <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        ✓ válido
+                      </span>
+                    )}
+                  </div>
+                  {ajuda('cpf')}
                 </div>
                 <div>
                   <label className={rotulo}>RG</label>
-                  <input value={form.rg} onChange={(e) => set('rg', e.target.value)} className={campo} />
+                  <input
+                    value={form.rg}
+                    onChange={(e) => set('rg', mascaraRG(e.target.value))}
+                    onBlur={() => tocar('rg')}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={14}
+                    placeholder="Somente números"
+                    className={classeDe('rg')}
+                  />
+                  {ajuda('rg', 'Só números. Se o RG terminar em X, pode digitar o X.')}
                 </div>
                 <div>
                   <label className={rotulo}>Data de nascimento</label>
-                  <input type="date" value={form.dataNascimento} onChange={(e) => set('dataNascimento', e.target.value)} className={campo} />
+                  <input
+                    type="date"
+                    value={form.dataNascimento}
+                    onChange={(e) => set('dataNascimento', e.target.value)}
+                    onBlur={() => tocar('dataNascimento')}
+                    min="1900-01-01"
+                    max={hojeLocalISO()}
+                    className={classeDe('dataNascimento')}
+                  />
+                  {ajuda('dataNascimento')}
                 </div>
                 <div>
                   <label className={rotulo}>Telefone</label>
-                  <input value={form.telefone} onChange={(e) => set('telefone', e.target.value)} className={campo} />
+                  <input
+                    type="tel"
+                    value={form.telefone}
+                    onChange={(e) => set('telefone', mascaraTelefone(e.target.value))}
+                    onBlur={() => tocar('telefone')}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={15}
+                    placeholder="(00) 00000-0000"
+                    className={classeDe('telefone')}
+                  />
+                  {ajuda('telefone')}
                 </div>
                 <div>
                   <label className={rotulo}>WhatsApp</label>
-                  <input value={form.whatsapp} onChange={(e) => set('whatsapp', e.target.value)} className={campo} />
+                  <input
+                    type="tel"
+                    value={form.whatsapp}
+                    onChange={(e) => set('whatsapp', mascaraTelefone(e.target.value))}
+                    onBlur={() => tocar('whatsapp')}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={15}
+                    placeholder="(00) 00000-0000"
+                    className={classeDe('whatsapp')}
+                  />
+                  {!erroDe('whatsapp') && form.telefone && !form.whatsapp && telefoneValido(form.telefone) ? (
+                    <button
+                      type="button"
+                      onClick={() => set('whatsapp', form.telefone)}
+                      className="mt-1 text-xs font-medium text-brand-600 dark:text-brand-200 hover:underline"
+                    >
+                      Usar o mesmo número do telefone
+                    </button>
+                  ) : (
+                    ajuda('whatsapp')
+                  )}
                 </div>
                 <div>
                   <label className={rotulo}>E-mail</label>
-                  <input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} className={campo} />
+                  <input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => set('email', e.target.value)}
+                    onBlur={() => tocar('email')}
+                    autoComplete="off"
+                    placeholder="nome@email.com"
+                    className={classeDe('email')}
+                  />
+                  {ajuda('email')}
                 </div>
+                <p className="md:col-span-2 text-xs text-gray-400 dark:text-gray-500">
+                  Campos com <span className="text-red-500">*</span> são obrigatórios.
+                </p>
               </div>
             )}
 
@@ -308,10 +502,13 @@ export function ClienteFormModal({
                   <input
                     value={form.cep}
                     onChange={(e) => handleCepChange(e.target.value)}
+                    onBlur={() => tocar('cep')}
+                    inputMode="numeric"
                     placeholder="00000-000"
                     maxLength={9}
-                    className={campo}
+                    className={classeDe('cep')}
                   />
+                  {ajuda('cep', 'Digite o CEP e o endereço é preenchido sozinho.')}
                   {buscandoCep && <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">Buscando endereço...</p>}
                   {erroCep && <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">{erroCep}</p>}
                 </div>
@@ -341,9 +538,12 @@ export function ClienteFormModal({
                   <input
                     maxLength={2}
                     value={form.estado}
-                    onChange={(e) => set('estado', e.target.value.toUpperCase())}
-                    className={campo}
+                    onChange={(e) => set('estado', e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                    onBlur={() => tocar('estado')}
+                    placeholder="RJ"
+                    className={classeDe('estado')}
                   />
+                  {ajuda('estado')}
                 </div>
                 <div className="md:col-span-2">
                   <label className={rotulo}>Veículo</label>

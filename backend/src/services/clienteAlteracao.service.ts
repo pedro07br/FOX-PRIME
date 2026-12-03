@@ -61,9 +61,23 @@ export function normalizarValorCampo(valor: unknown): string | null {
  * comparam como texto (não dá pra fazer isso com CEP/telefone, senão
  * '01310-100' perderia o zero da frente).
  */
+// Documentos/contatos: o backend passou a gravar num formato padrão
+// ("111.444.777-35", "(21) 98393-2593"), mas cadastros antigos podem estar
+// em outro ("11144477735", "21 98393-2593"). Mudar só a pontuação não é
+// alteração de verdade — não deve aparecer no histórico nem acender o
+// aviso de "cadastro alterado" pra quem cobra.
+const CAMPOS_COMPARADOS_SEM_PONTUACAO = new Set(['cpf', 'rg', 'telefone', 'whatsapp', 'cep']);
+
+function semPontuacao(valor: string): string {
+  return valor.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+}
+
 function iguais(campo: string, antes: string | null, depois: string | null): boolean {
   if (campo === 'renda' && antes !== null && depois !== null) {
     return Number(antes) === Number(depois);
+  }
+  if (CAMPOS_COMPARADOS_SEM_PONTUACAO.has(campo) && antes !== null && depois !== null) {
+    return semPontuacao(antes) === semPontuacao(depois);
   }
   return antes === depois;
 }

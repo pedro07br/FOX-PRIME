@@ -16,7 +16,16 @@ import {
 } from '../services/classificacaoCliente.service';
 import { detectarAlteracoes, type AlteracaoCampo } from '../services/clienteAlteracao.service';
 import { apenasDigitos, criptografar, descriptografar } from '../utils/crypto';
-import { validarCPF } from '../utils/validators';
+import {
+  cpfValidoEstrito,
+  formatarCEP,
+  formatarCPF,
+  formatarTelefone,
+  normalizarRG,
+  validarCEP,
+  validarRG,
+  validarTelefone,
+} from '../utils/validators';
 import { carteiraParaNovoCliente, dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
 
 /**
@@ -33,21 +42,73 @@ function vazioParaNull(valor: unknown) {
 
 const textoOpcional = z.preprocess(vazioParaNull, z.string().trim().max(500).nullable().optional());
 
+/**
+ * Campo opcional com validação + formato padrão: vazio continua virando
+ * null (pra apagar), e o que vier preenchido precisa passar na validação e
+ * é gravado sempre no mesmo formato (ex: telefone "(21) 98393-2593").
+ */
+function documentoOpcional(validar: (v: string) => boolean, formatar: (v: string) => string, mensagem: string) {
+  return z.preprocess(
+    vazioParaNull,
+    z
+      .string()
+      .trim()
+      .refine(validar, { message: mensagem })
+      .transform(formatar)
+      .nullable()
+      .optional(),
+  );
+}
+
+// Data de nascimento: não pode ser no futuro nem absurda (erro de digitação
+// tipo 0199 em vez de 1990).
+const DATA_NASCIMENTO_MINIMA = new Date('1900-01-01T00:00:00Z');
+
 const camposCliente = {
-  nomeCompleto: z.string().trim().min(3),
-  cpf: z.string().refine(validarCPF, { message: 'CPF inválido.' }),
-  rg: textoOpcional,
-  dataNascimento: z.preprocess(vazioParaNull, z.coerce.date().nullable().optional()),
-  telefone: textoOpcional,
-  whatsapp: textoOpcional,
-  email: z.preprocess(vazioParaNull, z.string().trim().email().nullable().optional()),
-  cep: textoOpcional,
+  nomeCompleto: z.string().trim().min(3, { message: 'Informe o nome completo (mínimo 3 letras).' }),
+  cpf: z
+    .string()
+    .trim()
+    .refine(cpfValidoEstrito, { message: 'CPF inválido. Confira os 11 números.' })
+    .transform(formatarCPF),
+  rg: documentoOpcional(validarRG, normalizarRG, 'RG inválido. Use só números (o último pode ser X).'),
+  dataNascimento: z.preprocess(
+    vazioParaNull,
+    z.coerce
+      .date()
+      .refine((d) => d >= DATA_NASCIMENTO_MINIMA && d <= new Date(), {
+        message: 'Data de nascimento inválida.',
+      })
+      .nullable()
+      .optional(),
+  ),
+  telefone: documentoOpcional(validarTelefone, formatarTelefone, 'Telefone inválido. Use DDD + número, ex: (21) 98393-2593.'),
+  whatsapp: documentoOpcional(validarTelefone, formatarTelefone, 'WhatsApp inválido. Use DDD + número, ex: (21) 98393-2593.'),
+  email: z.preprocess(
+    vazioParaNull,
+    z
+      .string()
+      .trim()
+      .refine((v) => z.string().email().safeParse(v).success, { message: 'E-mail inválido.' })
+      .nullable()
+      .optional(),
+  ),
+  cep: documentoOpcional(validarCEP, formatarCEP, 'CEP inválido. Use 8 números, ex: 01310-100.'),
   endereco: textoOpcional,
   numero: textoOpcional,
   complemento: textoOpcional,
   bairro: textoOpcional,
   cidade: textoOpcional,
-  estado: textoOpcional,
+  estado: z.preprocess(
+    vazioParaNull,
+    z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((v) => /^[A-Z]{2}$/.test(v), { message: 'Estado inválido. Use a sigla com 2 letras, ex: RJ.' })
+      .nullable()
+      .optional(),
+  ),
   profissao: textoOpcional,
   renda: z.preprocess(vazioParaNull, z.coerce.number().nonnegative().nullable().optional()),
   observacoes: z.preprocess(vazioParaNull, z.string().trim().max(5000).nullable().optional()),

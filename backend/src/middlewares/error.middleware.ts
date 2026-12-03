@@ -61,8 +61,15 @@ export function errorMiddleware(
   }
 
   if (err instanceof ZodError) {
+    // Mostra pro usuário as mensagens que escrevemos em português nos
+    // schemas (ex: "CPF inválido. Confira os 11 números."), em vez de só
+    // "Dados inválidos." — as mensagens padrão do zod (em inglês) ficam de
+    // fora e continuam só em `detalhes`.
+    const mensagens = [
+      ...new Set(err.issues.map((i) => i.message).filter((m) => /[à-úÀ-Ú]|inválid|Informe/.test(m))),
+    ];
     return res.status(400).json({
-      erro: 'Dados inválidos.',
+      erro: mensagens.length > 0 ? mensagens.join(' ') : 'Dados inválidos.',
       detalhes: err.issues,
     });
   }
