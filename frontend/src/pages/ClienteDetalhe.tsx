@@ -14,6 +14,8 @@ import {
 import { StatusBadge, ClassificacaoBadge } from '../components/StatusBadge';
 import { IconDownload, IconFileText, IconPencil, IconTrash, IconUpload } from '../components/icons';
 import { ClienteFormModal } from '../components/ClienteFormModal';
+import { CadastradoPor } from '../components/CadastradoPor';
+import { pode } from '../lib/permissoes';
 import { useAuth } from '../context/AuthContext';
 import type { Carteira, Cliente, ClienteAlteracao, ClassificacaoCliente, TipoDocumento } from '../types';
 
@@ -39,7 +41,9 @@ export default function ClienteDetalhe() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { usuario } = useAuth();
-  const podeEditar = usuario?.role !== 'LIBERACAO';
+  const podeEditar = pode.editarCliente(usuario?.role);
+  const podeAnexarDocumento = pode.anexarDocumentoCliente(usuario?.role);
+  const podeCriarEmprestimo = pode.criarEmprestimo(usuario?.role);
   const [cliente, setCliente] = useState<Cliente | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [tipoDoc, setTipoDoc] = useState<TipoDocumento>('IDENTIFICACAO');
@@ -192,6 +196,7 @@ export default function ClienteDetalhe() {
             Código #{cliente.codigo} · CPF {cliente.cpf}
             {cliente.carteira && ` · Carteira ${cliente.carteira.nome}`}
           </p>
+          <CadastradoPor usuario={cliente.criadoPor} data={cliente.createdAt} className="mt-0.5" />
         </div>
 
         <div className="flex items-start gap-3">
@@ -310,7 +315,7 @@ export default function ClienteDetalhe() {
 
         <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
           <h2 className="mb-3 text-sm font-semibold text-gray-700 dark:text-gray-300">Documentos</h2>
-          {podeEditar && (
+          {podeAnexarDocumento && (
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <select
                 value={tipoDoc}
@@ -350,7 +355,10 @@ export default function ClienteDetalhe() {
                     <IconFileText className="h-4 w-4 flex-shrink-0 text-gray-400 dark:text-gray-500" />
                     <div className="min-w-0">
                       <p className="truncate font-medium text-gray-800 dark:text-gray-200">{tipoDocumentoLabel[doc.tipo]}</p>
-                      <p className="truncate text-xs text-gray-500 dark:text-gray-400">{doc.nomeOriginal}</p>
+                      <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+                        {doc.nomeOriginal}
+                        {doc.enviadoPor?.nome && ` · enviado por ${doc.enviadoPor.nome}`}
+                      </p>
                     </div>
                   </div>
                   <button
@@ -373,7 +381,7 @@ export default function ClienteDetalhe() {
       <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300">Empréstimos</h2>
-          {podeEditar && (
+          {podeCriarEmprestimo && (
             <Link
               to={`/emprestimos/novo?clienteId=${cliente.id}`}
               className="text-xs font-medium text-brand-600 dark:text-brand-200 hover:underline"
@@ -390,6 +398,7 @@ export default function ClienteDetalhe() {
                 <th className="py-2">Contratação</th>
                 <th className="py-2">Valor liberado</th>
                 <th className="py-2">Status</th>
+                <th className="py-2">Cadastrado por</th>
                 <th className="py-2" />
               </tr>
             </thead>
@@ -406,8 +415,9 @@ export default function ClienteDetalhe() {
                   <td className="py-2">
                     <StatusBadge status={emp.status} label={statusEmprestimoLabel[emp.status]} />
                   </td>
+                  <td className="py-2 text-gray-600 dark:text-gray-400">{emp.criadoPor?.nome ?? '—'}</td>
                   <td className="py-2 text-right">
-                    {podeEditar && emp.status === 'QUITADO' && (
+                    {podeCriarEmprestimo && emp.status === 'QUITADO' && (
                       <Link
                         to={`/emprestimos/novo?clienteId=${cliente.id}&renovarDeId=${emp.id}`}
                         className="text-xs font-medium text-brand-600 dark:text-brand-200 hover:underline"
@@ -464,7 +474,7 @@ export default function ClienteDetalhe() {
         <ClienteFormModal
           cliente={cliente}
           carteiras={carteiras}
-          isAdmin={usuario?.role === 'ADMIN'}
+          podeEscolherCarteira={usuario?.role === 'ADMIN'}
           onFechar={() => setEditando(false)}
           onSalvo={() => {
             setEditando(false);

@@ -6,7 +6,9 @@ import { asyncHandler } from '../utils/asyncHandler';
 
 const router = Router();
 
-router.use(autenticar);
+// VENDEDOR não trabalha com cobrança (inadimplência, parcelas avulsas) — ele
+// vê as parcelas só dentro do detalhe do empréstimo.
+router.use(autenticar, permitir('ADMIN', 'OPERADOR', 'LIBERACAO'));
 
 router.get('/', asyncHandler(parcelaController.listarParcelas));
 router.get('/atrasadas', asyncHandler(parcelaController.listarParcelasAtrasadas));

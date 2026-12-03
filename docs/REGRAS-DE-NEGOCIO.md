@@ -69,8 +69,15 @@ mas o dinheiro ainda não foi considerado enviado.
 - O contrato só passa para **Ativo** quando o comprovante (print ou PDF do Pix ou da
   transferência) é anexado em `POST /api/emprestimos/:id/comprovante`. Esse upload preenche
   `dataLiberacao` e é o único caminho para `ATIVO`.
-- A troca manual de status (ADMIN) recusa marcar como Ativo se não houver documento do tipo
-  `COMPROVANTE_LIBERACAO` anexado.
+- Quem anexa: ADMIN, OPERADOR (própria carteira) e LIBERAÇÃO. O VENDEDOR não libera dinheiro.
+- **Data em que o dinheiro saiu** (`dataLiberacao`, opcional no upload, padrão = hoje): não
+  pode ser no futuro nem antes da contratação. Se o 1º vencimento já passou nessa data, o
+  cronograma inteiro é adiado pelos dias entre a contratação e a liberação (pulando domingo no
+  diário). Para cadastrar um contrato antigo que já estava rodando, informe o dia real da
+  liberação: assim os vencimentos digitados são mantidos e as parcelas vencidas já entram com
+  encargos. No formulário de novo empréstimo com "já enviei o dinheiro", a data usada é a da
+  contratação.
+- A troca manual de status (ADMIN) só serve para cancelar; não existe atalho para Ativo.
 - A tela `/liberacao` lista os contratos pendentes, com contador na barra lateral e há
   quantos dias cada um está na fila.
 - Enquanto pendente, o contrato fica fora da rotina de cobrança, não aceita pagamento e não
@@ -147,11 +154,14 @@ A rotina também:
 A carteira agrupa clientes e, por consequência, os empréstimos, parcelas, pagamentos e
 documentos deles. É o mecanismo pelo qual cada operador vê apenas os próprios clientes.
 
-- **OPERADOR** fica ligado a exatamente uma carteira (`Usuario.carteiraId`), atribuída por um
-  ADMIN. Toda listagem é filtrada no servidor e todo cliente novo entra na carteira dele.
+- **OPERADOR** e **VENDEDOR** ficam ligados a exatamente uma carteira (`Usuario.carteiraId`),
+  atribuída por um ADMIN (obrigatória para os dois). Toda listagem é filtrada no servidor e
+  todo cliente novo entra na carteira dele; sem carteira, o cadastro de cliente é recusado.
+  Assim um vendedor não enxerga nem pega cliente de outra carteira.
 - Acessar pelo ID um registro de outra carteira responde **404**, não 403, para não confirmar
   que o registro existe.
-- **ADMIN e LIBERAÇÃO** não têm carteira própria e podem filtrar por `?carteiraId=`.
+- **ADMIN e LIBERAÇÃO** não têm carteira própria e podem filtrar por `?carteiraId=`. Ao
+  cadastrar um cliente, escolhem a carteira dele.
 - Um cliente pertence a uma única carteira, e o CPF é único no banco inteiro: não é possível
   cadastrar a mesma pessoa em outra carteira.
 - Só o ADMIN muda a carteira de um cliente existente (`PUT /api/clientes/:id`, hoje apenas
@@ -165,11 +175,18 @@ documentos deles. É o mecanismo pelo qual cada operador vê apenas os próprios
 | ------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | **ADMIN**     | Todas as carteiras          | Acesso total: usuários, carteiras e pacotes, exclusão de cliente, cancelamento de empréstimo, edição manual de parcela e relatórios gerais. |
 | **OPERADOR**  | Própria carteira            | Cadastra e edita clientes, cria empréstimos, registra pagamentos e anexa documentos. Não cancela empréstimo nem exclui cliente.             |
-| **LIBERAÇÃO** | Todas as carteiras, leitura | Consulta clientes, empréstimos, carteiras e notificações. A única escrita permitida é anexar o comprovante de liberação.                    |
+| **LIBERAÇÃO** | Todas as carteiras          | Consulta clientes, empréstimos, carteiras e notificações. Cadastra clientes novos (e anexa os documentos deles) e anexa o comprovante de liberação. Não edita cadastro nem cria empréstimo. |
+| **VENDEDOR**  | Própria carteira            | Só cadastra clientes (entram na carteira dele) e cria empréstimos novos ou renovações. Vê os clientes e empréstimos da própria carteira. Não vê Dashboard, Relatórios, Inadimplência, Liberação, Notificações nem Pacotes; não registra pagamento, não anexa comprovante de liberação e não edita cadastro. |
 
-Para o perfil LIBERAÇÃO, o frontend esconde os botões de criação, pagamento, renovação e
-cancelamento, e `/emprestimos/novo` mostra uma tela de acesso restrito. O servidor aplica as
-mesmas restrições.
+Dashboard e Relatórios (gerais e da carteira) são exclusivos do ADMIN. O frontend esconde do
+menu e das telas o que cada perfil não pode fazer, e redireciona quem abre uma rota proibida
+para a tela inicial do perfil; o servidor aplica as mesmas restrições nas rotas.
+
+**Quem cadastrou:** cliente (`Cliente.criadoPorId`) e empréstimo (`Emprestimo.criadoPorId`)
+guardam o usuário que os criou, mostrado como "Cadastrado por <nome completo>" nas listas de
+clientes, empréstimos e liberação e nos detalhes. O detalhe do empréstimo mostra também
+"Liberado por" (quem anexou o comprovante de liberação). Clientes antigos foram preenchidos
+pelo log de auditoria `CREATE_CLIENTE`; sem log, aparece "—".
 
 Usuários são gerenciados em `/usuarios` (ADMIN). O sistema recusa rebaixar ou desativar o
 último ADMIN ativo.
@@ -179,11 +196,10 @@ Usuários são gerenciados em `/usuarios` (ADMIN). O sistema recusa rebaixar ou 
 - **Dashboard:** indicadores do dia, card de "Vencendo nos próximos 7 dias", alerta de
   "Pagamentos para verificar" (só quando há parcela vencida sem registro) e histórico mensal
   de valor emprestado e recebido (`GET /api/dashboard/historico?meses=6|12`). "Valor
-  emprestado" considera apenas contratos com `dataLiberacao` preenchida. Tudo respeita a
-  carteira do usuário.
+  emprestado" considera apenas contratos com `dataLiberacao` preenchida. Só ADMIN.
 - **Notificações:** ADMIN e LIBERAÇÃO veem todas as carteiras; OPERADOR vê e marca como lidas
-  apenas as da própria carteira.
-- **Relatório da carteira** (`/relatorio-carteira`, todos os perfis): quem não pagou, quem
+  apenas as da própria carteira. VENDEDOR não tem notificações.
+- **Relatório da carteira** (`/relatorio-carteira`, ADMIN): quem não pagou, quem
   vence hoje e quem está em dia, com exportação em PDF ou Excel.
 - **Relatórios gerais** (`/relatorios`, ADMIN): empréstimos, inadimplência, financeiro por
   período, extrato de cliente e clientes por classificação, em `?formato=pdf|xlsx`. No Excel,

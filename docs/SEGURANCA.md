@@ -20,11 +20,12 @@ Para a configuração do servidor em produção (HTTPS, firewall, backup), veja
 
 ## Autorização
 
-- Permissões por perfil (ADMIN, OPERADOR, LIBERAÇÃO) aplicadas nas rotas do servidor, não
+- Permissões por perfil (ADMIN, OPERADOR, LIBERAÇÃO, VENDEDOR) aplicadas nas rotas do servidor, não
   apenas escondidas na tela.
-- **Escopo por carteira:** o filtro do OPERADOR é aplicado em toda listagem e conferido de
+- **Escopo por carteira:** o filtro do OPERADOR e do VENDEDOR é aplicado em toda listagem e conferido de
   novo em toda leitura individual. Registro de outra carteira responde 404.
-- O perfil LIBERAÇÃO só tem uma rota de escrita: anexar o comprovante de liberação.
+- O perfil LIBERAÇÃO só escreve em duas coisas: cadastrar cliente (com documentos) e anexar o
+  comprovante de liberação. O VENDEDOR só cadastra cliente (com documentos) e cria empréstimo.
 - Cancelamento de empréstimo, edição manual de parcela e relatórios gerais são exclusivos de
   ADMIN.
 - Uma parcela só é quitada pelo endpoint de pagamento, que registra o valor, recalcula a

@@ -10,16 +10,17 @@ const router = Router();
 
 router.use(autenticar);
 
-// Leitura liberada pra qualquer papel autenticado, inclusive LIBERACAO — é
-// exatamente o que permite conferir um cliente antes de liberar um
-// empréstimo novo ou renovação. Escrita (criar/editar/excluir cliente,
-// anexar documento) fica restrita a ADMIN/OPERADOR.
+// Leitura liberada pra qualquer papel autenticado (sempre dentro do escopo
+// de carteira — OPERADOR/VENDEDOR só veem a própria), inclusive LIBERACAO, que
+// confere o cliente antes de liberar um empréstimo novo ou renovação.
+// Cadastrar cliente (e anexar os documentos dele): ADMIN, OPERADOR,
+// LIBERACAO e VENDEDOR. Editar cadastro: só ADMIN/OPERADOR.
 router.get('/', asyncHandler(clienteController.listarClientes));
 router.get('/:id', asyncHandler(clienteController.obterCliente));
 // Histórico de alterações do cadastro — leitura pra qualquer papel que
 // enxergue o cliente (quem cobra precisa saber que o endereço mudou).
 router.get('/:id/alteracoes', asyncHandler(clienteController.listarAlteracoesCliente));
-router.post('/', permitir('ADMIN', 'OPERADOR'), asyncHandler(clienteController.criarCliente));
+router.post('/', permitir('ADMIN', 'OPERADOR', 'LIBERACAO', 'VENDEDOR'), asyncHandler(clienteController.criarCliente));
 router.put('/:id', permitir('ADMIN', 'OPERADOR'), asyncHandler(clienteController.atualizarCliente));
 router.patch(
   '/:id/classificacao',
@@ -40,7 +41,7 @@ router.delete('/:id', permitir('ADMIN'), asyncHandler(clienteController.removerC
 router.get('/:clienteId/documentos', asyncHandler(documentoController.listarDocumentosPorCliente));
 router.post(
   '/:clienteId/documentos',
-  permitir('ADMIN', 'OPERADOR'),
+  permitir('ADMIN', 'OPERADOR', 'LIBERACAO', 'VENDEDOR'),
   upload.single('arquivo'),
   validarAssinaturaArquivo,
   asyncHandler(documentoController.uploadDocumento),

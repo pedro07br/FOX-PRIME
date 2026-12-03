@@ -9,13 +9,15 @@ const router = Router();
 
 router.use(autenticar);
 
-// Leitura liberada a qualquer papel autenticado (LIBERACAO precisa ver o
-// histórico de empréstimos pra decidir se libera um novo ou renovação).
-// Criar contrato e mudar status ficam restritos a ADMIN/OPERADOR — a única
-// escrita que LIBERACAO pode fazer é anexar o comprovante abaixo.
+// Leitura liberada a qualquer papel autenticado, dentro do escopo de carteira
+// (LIBERACAO precisa ver o histórico de empréstimos pra decidir se libera um
+// novo ou renovação; VENDEDOR vê só os da própria carteira). Criar contrato:
+// ADMIN, OPERADOR e VENDEDOR. Cancelar: só ADMIN. Anexar o comprovante de
+// liberação (que ativa o empréstimo): ADMIN, OPERADOR e LIBERACAO — o
+// VENDEDOR não libera dinheiro.
 router.get('/', asyncHandler(emprestimoController.listarEmprestimos));
 router.get('/:id', asyncHandler(emprestimoController.obterEmprestimo));
-router.post('/', permitir('ADMIN', 'OPERADOR'), asyncHandler(emprestimoController.criarEmprestimo));
+router.post('/', permitir('ADMIN', 'OPERADOR', 'VENDEDOR'), asyncHandler(emprestimoController.criarEmprestimo));
 // Só cancelamento, só ADMIN — ver atualizarStatusEmprestimo.
 router.patch(
   '/:id/status',
@@ -24,6 +26,7 @@ router.patch(
 );
 router.post(
   '/:id/comprovante',
+  permitir('ADMIN', 'OPERADOR', 'LIBERACAO'),
   upload.single('arquivo'),
   validarAssinaturaArquivo,
   asyncHandler(emprestimoController.anexarComprovanteLiberacao),

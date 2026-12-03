@@ -5,6 +5,7 @@ import { PageHeader } from '../components/PageHeader';
 import { ClienteSearchSelect } from '../components/ClienteSearchSelect';
 import { formatMoeda, formatTaxaJuros, hojeLocalISO, tipoContratoLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import { pode } from '../lib/permissoes';
 import { IconShield } from '../components/icons';
 import type { Cliente, Emprestimo, FormaPagamento, PacoteEmprestimo } from '../types';
 
@@ -124,6 +125,9 @@ export default function EmprestimoForm() {
           try {
             const formData = new FormData();
             formData.append('arquivo', arquivo);
+            // O dinheiro saiu na data da contratação — assim um contrato
+            // antigo cadastrado agora mantém os vencimentos digitados.
+            if (dataContratacao <= hojeLocalISO()) formData.append('dataLiberacao', dataContratacao);
             await api.upload(`/emprestimos/${emprestimo.id}/comprovante`, formData);
           } catch (err) {
             // O empréstimo já foi criado — não deixa o usuário travado numa
@@ -148,10 +152,10 @@ export default function EmprestimoForm() {
     }
   }
 
-  // A API já bloqueia (403) quem não é ADMIN/OPERADOR — essa tela nem chega
-  // a mostrar o formulário nesse caso, pra não deixar a Liberação preencher
-  // tudo e só descobrir no envio que não tinha permissão.
-  if (usuario?.role === 'LIBERACAO') {
+  // A API já bloqueia (403) quem não pode abrir empréstimo — essa tela nem
+  // chega a mostrar o formulário nesse caso, pra não deixar a Liberação
+  // preencher tudo e só descobrir no envio que não tinha permissão.
+  if (!pode.criarEmprestimo(usuario?.role)) {
     return (
       <div className="space-y-6">
         <PageHeader title="Novo empréstimo" subtitle="Escolha o cliente e o pacote" />
@@ -310,6 +314,14 @@ export default function EmprestimoForm() {
           </div>
         </div>
 
+        {!pode.anexarComprovanteLiberacao(usuario?.role) ? (
+          // Vendedor não libera dinheiro: o contrato sempre entra pendente e
+          // quem anexa o comprovante é a Liberação (ou um operador/admin).
+          <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 text-sm text-gray-600 dark:text-gray-400 shadow-sm">
+            O empréstimo fica <span className="font-medium">pendente de liberação</span> até a equipe de Liberação
+            anexar o comprovante de que o valor foi enviado ao cliente.
+          </div>
+        ) : (
         <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-6 shadow-sm">
           <label className={rotulo}>O cliente já recebeu o valor?</label>
           <div className="flex flex-col gap-2 sm:flex-row sm:gap-4">
@@ -343,6 +355,7 @@ export default function EmprestimoForm() {
             </p>
           )}
         </div>
+        )}
 
         {erro && <p className="text-sm text-red-600 dark:text-red-400">{erro}</p>}
 

@@ -146,8 +146,14 @@ export async function verificarVencimentos(
     // passa (inclusive na janela de horas antes da meia-noite), não só a
     // partir do 1º dia de atraso. Antes ficava dentro do `if (diasAtraso > 0)`
     // abaixo, então ninguém era avisado no dia em que o prazo estourava.
-    if (!parcela.notificacaoAtrasoEnviada && (await notificarPagamentoNaoRegistrado(parcela))) {
-      contadorAlertasAtraso++;
+    // Falha ao criar o aviso não pode travar a cobrança das outras parcelas
+    // (antes, um erro aqui abortava a rotina inteira a cada execução).
+    try {
+      if (!parcela.notificacaoAtrasoEnviada && (await notificarPagamentoNaoRegistrado(parcela))) {
+        contadorAlertasAtraso++;
+      }
+    } catch (err) {
+      console.error(`[JOB VENCIMENTOS] Não foi possível criar o aviso da parcela ${parcela.id}:`, err);
     }
 
     // A partir daqui, só o que já virou ATRASADO de fato (1º dia+) entra na

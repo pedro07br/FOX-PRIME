@@ -9,7 +9,7 @@ const router = Router();
 
 router.use(autenticar);
 
-router.get('/', asyncHandler(pagamentoController.listarHistoricoPagamentos));
+router.get('/', permitir('ADMIN', 'OPERADOR', 'LIBERACAO'), asyncHandler(pagamentoController.listarHistoricoPagamentos));
 // upload.single('arquivo') deixa o anexo opcional: sem multer o corpo teria
 // que ser JSON puro; com multer, o campo de arquivo simplesmente fica
 // ausente (req.file undefined) quando o cliente não anexa nada, e os demais

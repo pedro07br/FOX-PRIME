@@ -59,6 +59,7 @@ export default function Liberacao() {
               <th className="px-4 py-3">Pacote</th>
               <th className="px-4 py-3">Valor</th>
               <th className="px-4 py-3">Contratado em</th>
+              <th className="px-4 py-3">Cadastrado por</th>
               <th className="px-4 py-3">Aguardando há</th>
               <th className="px-4 py-3"></th>
             </tr>
@@ -66,15 +67,15 @@ export default function Liberacao() {
           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {carregando ? (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
+                <td colSpan={8} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
               </tr>
             ) : erro ? (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
+                <td colSpan={8} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
               </tr>
             ) : emprestimos.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
+                <td colSpan={8} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
                   Nenhum empréstimo pendente de liberação — tudo em dia.
                 </td>
               </tr>
@@ -94,6 +95,7 @@ export default function Liberacao() {
                     </td>
                     <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatMoeda(emp.valorLiberado)}</td>
                     <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatData(emp.dataContratacao)}</td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{emp.criadoPor?.nome ?? '—'}</td>
                     <td className={`px-4 py-3 font-medium ${dias >= 2 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>
                       {dias === 0 ? 'Hoje' : `${dias} dia(s)`}
                     </td>

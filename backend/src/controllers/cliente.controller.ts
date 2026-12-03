@@ -1,8 +1,9 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/prisma';
-import { NotFoundError } from '../utils/errors';
+import { AppError, NotFoundError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
+import { garantirCarteiraAtiva } from '../services/carteira.service';
 import {
   descriptografarCliente,
   hashParaBuscaDigitos,
@@ -114,9 +115,9 @@ const camposCliente = {
   observacoes: z.preprocess(vazioParaNull, z.string().trim().max(5000).nullable().optional()),
   // Modelo, cor e placa do veículo atual — texto livre.
   veiculo: textoOpcional,
-  // Só tem efeito de verdade pra ADMIN (ver carteiraParaNovoCliente) — um
-  // OPERADOR pode até mandar esse campo, mas o servidor ignora e usa a
-  // carteira dele mesmo, sempre.
+  // Só tem efeito pra ADMIN/LIBERACAO (ver carteiraParaNovoCliente) — um
+  // OPERADOR ou VENDEDOR pode até mandar esse campo, mas o servidor ignora e
+  // usa a carteira dele mesmo, sempre.
   carteiraId: z.string().nullable().optional(),
 };
 
@@ -187,7 +188,10 @@ export async function listarClientes(req: Request, res: Response) {
       orderBy: { nomeCompleto: 'asc' },
       skip: (pagina - 1) * tamanhoPagina,
       take: tamanhoPagina,
-      include: { carteira: { select: { id: true, nome: true } } },
+      include: {
+        carteira: { select: { id: true, nome: true } },
+        criadoPor: { select: { id: true, nome: true } },
+      },
     }),
     prisma.cliente.count({ where }),
   ]);
@@ -207,9 +211,16 @@ export async function obterCliente(req: Request, res: Response) {
   const cliente = await prisma.cliente.findUnique({
     where: { id: req.params.id },
     include: {
-      documentos: { orderBy: { createdAt: 'desc' } },
-      emprestimos: { orderBy: { createdAt: 'desc' } },
+      documentos: {
+        orderBy: { createdAt: 'desc' },
+        include: { enviadoPor: { select: { id: true, nome: true } } },
+      },
+      emprestimos: {
+        orderBy: { createdAt: 'desc' },
+        include: { criadoPor: { select: { id: true, nome: true } } },
+      },
       carteira: { select: { id: true, nome: true } },
+      criadoPor: { select: { id: true, nome: true } },
     },
   });
 
@@ -252,14 +263,30 @@ export async function obterCliente(req: Request, res: Response) {
 export async function criarCliente(req: Request, res: Response) {
   const dados = clienteSchema.parse(req.body);
 
-  // OPERADOR só cadastra na própria carteira, sempre — o campo do corpo da
-  // requisição (se vier) é ignorado nesse caso. ADMIN escolhe livremente.
+  // OPERADOR e VENDEDOR só cadastram na própria carteira, sempre — o campo
+  // do corpo da requisição (se vier) é ignorado nesse caso. ADMIN e
+  // LIBERACAO escolhem livremente.
   const carteiraId = carteiraParaNovoCliente(req, dados.carteiraId);
+  if (carteiraId === undefined) {
+    throw new AppError(
+      'Seu usuário ainda não está ligado a nenhuma carteira. Peça a um administrador para definir sua carteira antes de cadastrar clientes.',
+      400,
+    );
+  }
+  // ADMIN/LIBERACAO escolhem a carteira: confere que existe e está ativa.
+  // (OPERADOR/VENDEDOR usam a própria, que já foi atribuída pelo ADMIN.)
+  if (carteiraId && carteiraId !== req.usuario?.carteiraId) await garantirCarteiraAtiva(carteiraId);
 
   const paraSalvar = prepararClienteParaSalvar({ ...dados, email: dados.email || null, carteiraId });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const cliente = await prisma.cliente.create({ data: paraSalvar as any });
+  const cliente = await prisma.cliente.create({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    data: { ...(paraSalvar as any), criadoPorId: req.usuario?.sub ?? null },
+    include: {
+      carteira: { select: { id: true, nome: true } },
+      criadoPor: { select: { id: true, nome: true } },
+    },
+  });
 
   await registrarLog({
     usuarioId: req.usuario?.sub,
@@ -282,6 +309,8 @@ export async function atualizarCliente(req: Request, res: Response) {
   // cliente da própria carteira não pode "transferir" ele pra outra.
   if (req.usuario?.role !== 'ADMIN') {
     delete dados.carteiraId;
+  } else if (dados.carteiraId && dados.carteiraId !== clienteExistente.carteiraId) {
+    await garantirCarteiraAtiva(dados.carteiraId);
   }
 
   // O formulário manda o cadastro inteiro; grava (e registra no histórico)

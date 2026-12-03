@@ -148,13 +148,12 @@ export const classificacaoClienteLabel: Record<string, string> = {
   NEUTRO: 'Neutro',
 };
 
-// ADMIN: acesso total. OPERADOR: só a própria carteira, sem cancelar
-// empréstimo. LIBERACAO: enxerga tudo (igual admin), mas só visualiza —
-// a única escrita permitida é anexar comprovante na tela de Liberação.
+// O que cada cargo pode fazer está em lib/permissoes.ts.
 export const roleLabel: Record<string, string> = {
   ADMIN: 'Administrador',
   OPERADOR: 'Operador',
   LIBERACAO: 'Liberação',
+  VENDEDOR: 'Vendedor',
 };
 
 // Data/hora LOCAIS (do navegador, Brasília) no formato que <input type="date">

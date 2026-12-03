@@ -20,7 +20,10 @@ export async function login(req: Request, res: Response) {
   const dados = loginSchema.parse(req.body);
 
   const emailHash = hashParaBusca(normalizarEmail(dados.email));
-  const usuario = await prisma.usuario.findUnique({ where: { emailHash } });
+  const usuario = await prisma.usuario.findUnique({
+    where: { emailHash },
+    include: { carteira: { select: { id: true, nome: true } } },
+  });
 
   if (!usuario || !usuario.ativo) {
     await bcrypt.compare(dados.senha, HASH_FALSO);
@@ -47,6 +50,7 @@ export async function login(req: Request, res: Response) {
       email: descriptografar(usuario.email),
       role: usuario.role,
       carteiraId: usuario.carteiraId,
+      carteira: usuario.carteira,
     },
   });
 }

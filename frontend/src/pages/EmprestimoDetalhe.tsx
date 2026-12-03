@@ -12,11 +12,14 @@ import {
   tipoDocumentoLabel,
   agoraLocalInput,
   formatTaxaJuros,
+  hojeLocalISO,
 } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { IconAlertTriangle, IconDownload, IconUpload } from '../components/icons';
 import { useAuth } from '../context/AuthContext';
 import { CadastroAlteradoBadge } from '../components/CadastroAlteradoBadge';
+import { CadastradoPor } from '../components/CadastradoPor';
+import { pode } from '../lib/permissoes';
 import type { Emprestimo, FormaPagamento, Parcela } from '../types';
 
 function ModalPagamento({
@@ -152,7 +155,23 @@ function ModalPagamento({
   );
 }
 
-function PainelLiberacao({ emprestimoId, onAtivado }: { emprestimoId: string; onAtivado: () => void }) {
+function PainelLiberacao({
+  emprestimoId,
+  dataContratacao,
+  onAtivado,
+}: {
+  emprestimoId: string;
+  dataContratacao: string;
+  onAtivado: () => void;
+}) {
+  // Dia em que o dinheiro saiu. Padrão: hoje. Num contrato antigo cadastrado
+  // agora, informe o dia real — senão os vencimentos são empurrados como se
+  // o dinheiro tivesse saído hoje.
+  const contratadoEm = dataContratacao.slice(0, 10);
+  const [dataLiberacao, setDataLiberacao] = useState(() => {
+    const hoje = hojeLocalISO();
+    return hoje < contratadoEm ? contratadoEm : hoje;
+  });
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -169,6 +188,7 @@ function PainelLiberacao({ emprestimoId, onAtivado }: { emprestimoId: string; on
     try {
       const formData = new FormData();
       formData.append('arquivo', arquivo);
+      formData.append('dataLiberacao', dataLiberacao);
       await api.upload(`/emprestimos/${emprestimoId}/comprovante`, formData);
       onAtivado();
     } catch (err) {
@@ -193,6 +213,18 @@ function PainelLiberacao({ emprestimoId, onAtivado }: { emprestimoId: string; on
             accept=".pdf,.jpg,.jpeg,.png,.webp"
             className="text-sm text-amber-900 dark:text-amber-200 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-600 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-white hover:file:bg-amber-700"
           />
+          <label className="flex items-center gap-1.5 text-sm text-amber-900 dark:text-amber-200">
+            Dinheiro enviado em
+            <input
+              type="date"
+              required
+              value={dataLiberacao}
+              min={contratadoEm}
+              max={hojeLocalISO()}
+              onChange={(e) => setDataLiberacao(e.target.value)}
+              className="rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 px-2 py-1 text-sm"
+            />
+          </label>
           <button
             type="submit"
             disabled={enviando}
@@ -212,7 +244,9 @@ export default function EmprestimoDetalhe() {
   const { id } = useParams<{ id: string }>();
   const { usuario } = useAuth();
   const isAdmin = usuario?.role === 'ADMIN';
-  const podeEditar = usuario?.role !== 'LIBERACAO';
+  const podeRegistrarPagamento = pode.registrarPagamento(usuario?.role);
+  const podeCriarEmprestimo = pode.criarEmprestimo(usuario?.role);
+  const podeLiberar = pode.anexarComprovanteLiberacao(usuario?.role);
   const [emprestimo, setEmprestimo] = useState<Emprestimo | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
@@ -263,6 +297,12 @@ export default function EmprestimoDetalhe() {
     return <p className="text-red-600 dark:text-red-400">{erro || 'Empréstimo não encontrado.'}</p>;
   }
 
+  // Quem liberou = quem anexou o PRIMEIRO comprovante de liberação (o que
+  // ativou o contrato). A lista vem do mais novo pro mais antigo.
+  const comprovanteLiberacao = [...(emprestimo.documentos ?? [])]
+    .reverse()
+    .find((d) => d.tipo === 'COMPROVANTE_LIBERACAO');
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -281,6 +321,15 @@ export default function EmprestimoDetalhe() {
             {tipoContratoLabel[emprestimo.tipoContrato] ?? emprestimo.tipoContrato}
             {emprestimo.pacote && ` · Pacote: ${emprestimo.pacote.nome}`}
           </p>
+          <CadastradoPor usuario={emprestimo.criadoPor} data={emprestimo.createdAt} className="mt-0.5" />
+          {comprovanteLiberacao && (
+            <CadastradoPor
+              rotulo="Liberado por"
+              usuario={comprovanteLiberacao.enviadoPor}
+              data={emprestimo.dataLiberacao ?? comprovanteLiberacao.createdAt}
+              className="mt-0.5"
+            />
+          )}
           {emprestimo.renovadoDe && (
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Renovação do empréstimo{' '}
@@ -305,7 +354,7 @@ export default function EmprestimoDetalhe() {
         </div>
         <div className="flex items-center gap-2">
           <StatusBadge status={emprestimo.status} label={statusEmprestimoLabel[emprestimo.status]} />
-          {podeEditar && emprestimo.status === 'QUITADO' && (!emprestimo.renovacoes || emprestimo.renovacoes.length === 0) && (
+          {podeCriarEmprestimo && emprestimo.status === 'QUITADO' && (!emprestimo.renovacoes || emprestimo.renovacoes.length === 0) && (
             <Link
               to={`/emprestimos/novo?clienteId=${emprestimo.clienteId}&renovarDeId=${emprestimo.id}`}
               className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700"
@@ -324,9 +373,21 @@ export default function EmprestimoDetalhe() {
         </div>
       </div>
 
-      {emprestimo.status === 'EM_ANALISE' && (
-        <PainelLiberacao emprestimoId={emprestimo.id} onAtivado={carregar} />
-      )}
+      {emprestimo.status === 'EM_ANALISE' &&
+        (podeLiberar ? (
+          <PainelLiberacao
+            emprestimoId={emprestimo.id}
+            dataContratacao={emprestimo.dataContratacao}
+            onAtivado={carregar}
+          />
+        ) : (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-900 dark:text-amber-200">
+            <p className="font-medium">Empréstimo pendente de liberação</p>
+            <p className="mt-0.5 text-amber-800 dark:text-amber-300">
+              Aguardando a equipe de Liberação anexar o comprovante de que o valor foi enviado ao cliente.
+            </p>
+          </div>
+        ))}
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm">
@@ -396,7 +457,7 @@ export default function EmprestimoDetalhe() {
                   <StatusBadge status={parcela.status} label={statusParcelaLabel[parcela.status]} />
                 </td>
                 <td className="px-4 py-2 text-right">
-                  {podeEditar && parcela.status !== 'PAGO' && parcela.status !== 'CANCELADO' && (
+                  {podeRegistrarPagamento && parcela.status !== 'PAGO' && parcela.status !== 'CANCELADO' && (
                     <button
                       onClick={() => setParcelaSelecionada(parcela)}
                       className="text-xs font-medium text-brand-600 dark:text-brand-200 hover:underline"

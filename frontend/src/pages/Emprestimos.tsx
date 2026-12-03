@@ -6,6 +6,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { PageHeader } from '../components/PageHeader';
 import { IconPlus } from '../components/icons';
 import { useAuth } from '../context/AuthContext';
+import { pode } from '../lib/permissoes';
 import type { Emprestimo, StatusEmprestimo } from '../types';
 
 const FILTROS: { valor: StatusEmprestimo | ''; label: string }[] = [
@@ -19,7 +20,7 @@ const FILTROS: { valor: StatusEmprestimo | ''; label: string }[] = [
 
 export default function Emprestimos() {
   const { usuario } = useAuth();
-  const podeEditar = usuario?.role !== 'LIBERACAO';
+  const podeCriar = pode.criarEmprestimo(usuario?.role);
   const [emprestimos, setEmprestimos] = useState<Emprestimo[]>([]);
   const [filtro, setFiltro] = useState<StatusEmprestimo | ''>('');
   const [apenasRenovacoes, setApenasRenovacoes] = useState(false);
@@ -55,7 +56,7 @@ export default function Emprestimos() {
         title="Empréstimos"
         subtitle="Cadastro e acompanhamento das operações"
         actions={
-          podeEditar && (
+          podeCriar && (
             <Link
               to="/emprestimos/novo"
               className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
@@ -110,20 +111,21 @@ export default function Emprestimos() {
               <th className="px-4 py-3">Valor total</th>
               <th className="px-4 py-3">Parcelas</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Cadastrado por</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {carregando ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
+                <td colSpan={9} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Carregando...</td>
               </tr>
             ) : erro ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
+                <td colSpan={9} className="px-4 py-6 text-center text-red-600 dark:text-red-400">{erro}</td>
               </tr>
             ) : emprestimos.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Nenhum empréstimo encontrado.</td>
+                <td colSpan={9} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">Nenhum empréstimo encontrado.</td>
               </tr>
             ) : (
               emprestimos.map((emp) => (
@@ -148,6 +150,7 @@ export default function Emprestimos() {
                   <td className="px-4 py-3">
                     <StatusBadge status={emp.status} label={statusEmprestimoLabel[emp.status]} />
                   </td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{emp.criadoPor?.nome ?? '—'}</td>
                 </tr>
               ))
             )}

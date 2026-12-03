@@ -241,3 +241,21 @@ describe('verificarVencimentos: status do empréstimo acompanha as parcelas', ()
     expect(estado.statusEmprestimo.e1).toBe('ATIVO');
   });
 });
+
+describe('verificarVencimentos: falha ao gravar o aviso', () => {
+  it('não trava a cobrança das outras parcelas (antes a rotina inteira parava)', async () => {
+    const { prisma } = await import('../config/prisma');
+    const create = prisma.notificacao.create as unknown as ReturnType<typeof vi.fn>;
+    create.mockRejectedValueOnce(new Error('Data too long for column mensagem'));
+    const erroLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    estado.parcelas = [novaParcela({ id: 'p1' }), novaParcela({ id: 'p2', emprestimoId: 'e2' })];
+    const r = await verificarVencimentos(brt('2026-12-03T08:00'));
+
+    expect(estado.parcelas.map((p) => p.status)).toEqual(['ATRASADO', 'ATRASADO']);
+    expect(r.atrasadas).toBe(2);
+    expect(alertas()).toHaveLength(1); // só a 2ª conseguiu gravar o aviso
+    expect(erroLog).toHaveBeenCalled();
+    erroLog.mockRestore();
+  });
+});

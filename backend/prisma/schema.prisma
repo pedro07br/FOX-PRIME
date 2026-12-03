@@ -47,6 +47,11 @@ enum Role {
   // todas as carteiras, como ADMIN, pra poder conferir qualquer cliente (ver
   // utils/escopoCarteira.ts: qualquer role != OPERADOR tem escopo irrestrito).
   LIBERACAO
+  // Vendedor: ligado a UMA carteira (obrigatório), só cadastra clientes —
+  // que caem automaticamente na carteira dele — e abre empréstimos novos.
+  // Enxerga só a própria carteira (igual OPERADOR), sem Dashboard,
+  // Relatórios, pagamentos, edição de cadastro nem liberação.
+  VENDEDOR
 }
 
 model Usuario {
@@ -58,8 +63,8 @@ model Usuario {
   emailHash    String    @unique
   senhaHash    String
   role         Role      @default(OPERADOR)
-  // Só relevante pra OPERADOR — define a única carteira que ele enxerga e
-  // onde ele pode cadastrar clientes. ADMIN ignora esse campo (acesso total
+  // Só relevante pra OPERADOR e VENDEDOR — define a única carteira que ele
+  // enxerga e onde ele pode cadastrar clientes. ADMIN ignora esse campo (acesso total
   // independente dele estar preenchido ou não).
   carteiraId   String?
   carteira     Carteira? @relation(fields: [carteiraId], references: [id])
@@ -69,6 +74,7 @@ model Usuario {
 
   documentosEnviados Documento[]     @relation("DocumentoEnviadoPor")
   emprestimosCriados Emprestimo[]    @relation("EmprestimoCriadoPor")
+  clientesCriados    Cliente[]       @relation("ClienteCriadoPor")
   pagamentosRegistrados Pagamento[]  @relation("PagamentoRegistradoPor")
   logs               LogAuditoria[]
 
@@ -145,6 +151,12 @@ model Cliente {
   // classificação automática), não só com edição de cadastro.
   dadosAlteradosEm DateTime?
 
+  // Quem cadastrou o cliente (mostrado como "Cadastrado por" na tela).
+  // Clientes antigos foram preenchidos a partir do log CREATE_CLIENTE na
+  // migração; se não houver log, fica nulo e a tela mostra "—".
+  criadoPorId    String?
+  criadoPor      Usuario? @relation("ClienteCriadoPor", fields: [criadoPorId], references: [id])
+
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -156,6 +168,7 @@ model Cliente {
   @@index([nomeCompleto])
   @@index([telefoneHash])
   @@index([carteiraId])
+  @@index([criadoPorId])
   @@index([classificacaoAutomatica])
   @@index([classificacaoManual])
   @@map("clientes")
@@ -449,7 +462,7 @@ model Notificacao {
   emprestimo   Emprestimo      @relation(fields: [emprestimoId], references: [id])
   parcelaId    String
   parcela      Parcela         @relation(fields: [parcelaId], references: [id])
-  mensagem     String
+  mensagem     String   @db.Text
   lida         Boolean         @default(false)
   createdAt    DateTime        @default(now())
 

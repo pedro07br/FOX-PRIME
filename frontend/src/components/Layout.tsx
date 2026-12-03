@@ -4,7 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../lib/api';
 import { roleLabel } from '../lib/format';
-import type { Emprestimo, Notificacao } from '../types';
+import { pode, restritoACarteira } from '../lib/permissoes';
+import type { Emprestimo, Notificacao, Role } from '../types';
 import {
   IconAlertTriangle,
   IconBell,
@@ -24,19 +25,30 @@ import {
   IconWallet,
 } from './icons';
 
+const somenteAdmin = (r: Role | undefined) => r === 'ADMIN';
+const todos = () => true;
+
+// `visivel` decide quem vê cada item do menu (as mesmas regras protegem as
+// rotas em App.tsx e, de verdade, a API).
 const LINKS = [
-  { to: '/', label: 'Dashboard', icon: IconDashboard },
-  { to: '/clientes', label: 'Clientes', icon: IconUsers },
-  { to: '/clientes/classificacao', label: 'Clientes bons/ruins', icon: IconStar },
-  { to: '/relatorio-carteira', label: 'Relatório da carteira', icon: IconClipboard },
-  { to: '/emprestimos', label: 'Empréstimos', icon: IconWallet },
-  { to: '/liberacao', label: 'Liberação', icon: IconUpload, contador: 'liberacao' as const },
-  { to: '/pacotes', label: 'Pacotes', icon: IconPackage },
-  { to: '/inadimplencia', label: 'Inadimplência', icon: IconAlertTriangle },
-  { to: '/notificacoes', label: 'Notificações', icon: IconBell, contador: 'notificacoes' as const },
-  { to: '/relatorios', label: 'Relatórios', icon: IconFileText, adminOnly: true },
-  { to: '/carteiras', label: 'Carteiras', icon: IconBuilding, adminOnly: true },
-  { to: '/usuarios', label: 'Usuários', icon: IconShield, adminOnly: true },
+  { to: '/', label: 'Dashboard', icon: IconDashboard, visivel: pode.verDashboard },
+  { to: '/clientes', label: 'Clientes', icon: IconUsers, visivel: todos },
+  { to: '/clientes/classificacao', label: 'Clientes bons/ruins', icon: IconStar, visivel: pode.verCobranca },
+  { to: '/relatorio-carteira', label: 'Relatório da carteira', icon: IconClipboard, visivel: pode.verRelatorios },
+  { to: '/emprestimos', label: 'Empréstimos', icon: IconWallet, visivel: todos },
+  { to: '/liberacao', label: 'Liberação', icon: IconUpload, contador: 'liberacao' as const, visivel: pode.verCobranca },
+  { to: '/pacotes', label: 'Pacotes', icon: IconPackage, visivel: pode.verCobranca },
+  { to: '/inadimplencia', label: 'Inadimplência', icon: IconAlertTriangle, visivel: pode.verCobranca },
+  {
+    to: '/notificacoes',
+    label: 'Notificações',
+    icon: IconBell,
+    contador: 'notificacoes' as const,
+    visivel: pode.verCobranca,
+  },
+  { to: '/relatorios', label: 'Relatórios', icon: IconFileText, visivel: pode.verRelatorios },
+  { to: '/carteiras', label: 'Carteiras', icon: IconBuilding, visivel: somenteAdmin },
+  { to: '/usuarios', label: 'Usuários', icon: IconShield, visivel: somenteAdmin },
 ];
 
 function iniciais(nome?: string): string {
@@ -55,8 +67,12 @@ export function Layout({ children }: { children: ReactNode }) {
   const [pendentesLiberacao, setPendentesLiberacao] = useState<Emprestimo[]>([]);
   const [buscaGlobal, setBuscaGlobal] = useState('');
 
+  const veCobranca = pode.verCobranca(usuario?.role);
+
   useEffect(() => {
     let ativo = true;
+    // Vendedor não tem notificações nem tela de liberação — nada pra contar.
+    if (!veCobranca) return;
 
     async function carregar() {
       try {
@@ -79,7 +95,7 @@ export function Layout({ children }: { children: ReactNode }) {
       ativo = false;
       clearInterval(intervalo);
     };
-  }, [location.pathname]);
+  }, [location.pathname, veCobranca]);
 
   const contadores: Record<string, number> = {
     notificacoes: naoLidas.length,
@@ -92,7 +108,7 @@ export function Layout({ children }: { children: ReactNode }) {
     navigate(`/clientes?busca=${encodeURIComponent(buscaGlobal.trim())}`);
   }
 
-  const linksVisiveis = LINKS.filter((l) => !l.adminOnly || usuario?.role === 'ADMIN');
+  const linksVisiveis = LINKS.filter((l) => l.visivel(usuario?.role));
 
   // Item de navegação mais específico que bate com a rota atual (ex: em
   // "/clientes/classificacao" deve acender só esse item, não também "Clientes").
@@ -147,7 +163,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-white">{usuario?.nome}</p>
               <p className="truncate text-xs text-sidebar-text">
-                {usuario?.role !== 'OPERADOR'
+                {!restritoACarteira(usuario?.role)
                   ? roleLabel[usuario?.role ?? ''] ?? 'Operador'
                   : usuario?.carteira?.nome ?? 'Sem carteira'}
               </p>
@@ -189,6 +205,7 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               {tema === 'dark' ? <IconSun className="h-5 w-5" /> : <IconMoon className="h-5 w-5" />}
             </button>
+            {veCobranca && (
             <Link
               to="/notificacoes"
               title="Notificações"
@@ -199,6 +216,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-red-500" />
               )}
             </Link>
+            )}
             <div className="flex items-center gap-2.5 border-l border-gray-200 dark:border-gray-800 pl-4">
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-600/25 text-xs font-semibold text-brand-700 dark:text-brand-200">
                 {iniciais(usuario?.nome)}

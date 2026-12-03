@@ -83,6 +83,7 @@ export async function listarEmprestimos(req: Request, res: Response) {
       cliente: { select: { id: true, nomeCompleto: true, cpf: true } },
       pacote: { select: { id: true, nome: true } },
       renovadoDe: { select: { id: true, numero: true } },
+      criadoPor: { select: { id: true, nome: true } },
     },
     orderBy: { createdAt: 'desc' },
   });
@@ -109,7 +110,13 @@ export async function obterEmprestimo(req: Request, res: Response) {
         orderBy: { dataPagamento: 'desc' },
         include: { registradoPor: { select: { id: true, nome: true } }, documentos: true },
       },
-      documentos: { orderBy: { createdAt: 'desc' } },
+      // enviadoPor: no comprovante de liberação, é quem liberou o empréstimo.
+      documentos: {
+        orderBy: { createdAt: 'desc' },
+        include: { enviadoPor: { select: { id: true, nome: true } } },
+      },
+      // Quem cadastrou o contrato ("Cadastrado por" na tela).
+      criadoPor: { select: { id: true, nome: true } },
       // Cadeia de renovação: de qual contrato este veio (se for renovação) e
       // pra qual contrato ele foi renovado (se já tiver sido renovado).
       renovadoDe: { select: { id: true, numero: true, status: true } },
@@ -348,6 +355,12 @@ export async function criarEmprestimo(req: Request, res: Response) {
  * (quando o valor já foi enviado na hora) quanto bem depois, a partir da
  * tela de Liberação.
  */
+// Multipart: chega como texto "AAAA-MM-DD" (ou vazio = hoje).
+const dataLiberacaoSchema = z.preprocess(
+  (v) => (v === '' || v === null ? undefined : v),
+  z.coerce.date({ message: 'Data da liberação inválida.' }).optional(),
+);
+
 export async function anexarComprovanteLiberacao(req: Request, res: Response) {
   const emprestimo = await prisma.emprestimo.findUnique({
     where: { id: req.params.id },
@@ -376,12 +389,26 @@ export async function anexarComprovanteLiberacao(req: Request, res: Response) {
   // pelos dias de atraso da liberação, mantendo a mesma distância entre
   // contratação e 1º vencimento (e pulando domingo no DIARIO). Se o 1º
   // vencimento ainda está no futuro, nada muda.
+  //
+  // A conta usa o DIA EM QUE O DINHEIRO SAIU (campo opcional dataLiberacao,
+  // padrão = hoje). Sem isso, cadastrar um contrato antigo (que já estava
+  // rodando antes de entrar no sistema) e anexar o comprovante hoje
+  // empurrava todo o cronograma pra frente, como se tivesse sido liberado
+  // agora.
   const { inicio: hojeNegocio } = intervaloVencimentoHoje();
+  const dataLiberacaoInformada = dataLiberacaoSchema.parse(req.body?.dataLiberacao);
+  if (dataLiberacaoInformada && dataLiberacaoInformada.getTime() > hojeNegocio.getTime()) {
+    throw new AppError('A data da liberação não pode ser no futuro.', 400);
+  }
+  if (dataLiberacaoInformada && dataLiberacaoInformada.getTime() < emprestimo.dataContratacao.getTime()) {
+    throw new AppError('A data da liberação não pode ser anterior à data de contratação.', 400);
+  }
+  const diaLiberacao = dataLiberacaoInformada ?? hojeNegocio;
   const diasAtrasoLiberacao = Math.round(
-    (hojeNegocio.getTime() - emprestimo.dataContratacao.getTime()) / (24 * 60 * 60 * 1000),
+    (diaLiberacao.getTime() - emprestimo.dataContratacao.getTime()) / (24 * 60 * 60 * 1000),
   );
   const novoCronograma =
-    vaiAtivar && diasAtrasoLiberacao > 0 && emprestimo.primeiroVencimento.getTime() <= hojeNegocio.getTime()
+    vaiAtivar && diasAtrasoLiberacao > 0 && emprestimo.primeiroVencimento.getTime() <= diaLiberacao.getTime()
       ? gerarCronogramaParcelas({
           quantidadeParcelas: emprestimo.quantidadeParcelas,
           valorParcela: Number(emprestimo.valorParcela),
@@ -414,7 +441,8 @@ export async function anexarComprovanteLiberacao(req: Request, res: Response) {
         where: { id: emprestimo.id },
         data: {
           status: 'ATIVO',
-          dataLiberacao: new Date(),
+          // Liberação retroativa grava o dia informado; senão, o momento atual.
+          dataLiberacao: dataLiberacaoInformada ?? new Date(),
           ...(novoCronograma ? { primeiroVencimento: novoCronograma[0].dataVencimento } : {}),
         },
       });

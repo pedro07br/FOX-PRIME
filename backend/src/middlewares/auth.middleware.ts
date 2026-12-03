@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import { UnauthorizedError } from '../utils/errors';
 import { verificarToken } from '../utils/jwt';
+import type { Role } from '../utils/papeis';
 
 /**
  * Autentica a requisição via JWT e revalida, a cada request, se o usuário
@@ -36,7 +37,7 @@ export function autenticar(req: Request, _res: Response, next: NextFunction) {
 
   prisma.usuario
     .findUnique({ where: { id: payload.sub }, select: { ativo: true, role: true, carteiraId: true } })
-    .then((usuario: { ativo: boolean; role: 'ADMIN' | 'OPERADOR' | 'LIBERACAO'; carteiraId: string | null } | null) => {
+    .then((usuario: { ativo: boolean; role: Role; carteiraId: string | null } | null) => {
       if (!usuario || !usuario.ativo) {
         return next(new UnauthorizedError('Sessão inválida. Faça login novamente.'));
       }

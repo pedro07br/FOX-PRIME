@@ -8,6 +8,7 @@ import { ClienteFormModal } from '../components/ClienteFormModal';
 import { IconPlus } from '../components/icons';
 import { classificacaoClienteLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import { pode, restritoACarteira } from '../lib/permissoes';
 import type { Carteira, Cliente, ClassificacaoCliente } from '../types';
 
 const OPCOES_CLASSIFICACAO: { valor: ClassificacaoCliente | ''; label: string }[] = [
@@ -19,14 +20,14 @@ const OPCOES_CLASSIFICACAO: { valor: ClassificacaoCliente | ''; label: string }[
 
 export default function Clientes() {
   const { usuario } = useAuth();
-  const isAdmin = usuario?.role === 'ADMIN';
-  const podeEditar = usuario?.role !== 'LIBERACAO';
+  const podeCadastrar = pode.cadastrarCliente(usuario?.role);
   // Ver a carteira de cada cliente (coluna + filtro) faz sentido pra quem
   // enxerga mais de uma: ADMIN e LIBERACAO (que precisa saber onde cada
-  // cliente está cadastrado pra conferir antes de liberar). OPERADOR já
-  // enxerga só a própria carteira em toda listagem (escopo no backend), então
-  // a coluna seria sempre igual pra ele — sem utilidade.
-  const podeVerCarteiras = usuario?.role !== 'OPERADOR';
+  // cliente está cadastrado pra conferir antes de liberar). OPERADOR e
+  // VENDEDOR já enxergam só a própria carteira em toda listagem (escopo no
+  // backend), então a coluna seria sempre igual pra eles — sem utilidade.
+  const podeVerCarteiras = !restritoACarteira(usuario?.role);
+  const colunas = podeVerCarteiras ? 8 : 7;
   const [searchParams, setSearchParams] = useSearchParams();
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [carteiras, setCarteiras] = useState<Carteira[]>([]);
@@ -109,7 +110,7 @@ export default function Clientes() {
         title="Clientes"
         subtitle="Cadastro e consulta de clientes"
         actions={
-          podeEditar && (
+          podeCadastrar && (
             <button
               onClick={() => setMostrarModal(true)}
               className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
@@ -173,24 +174,25 @@ export default function Clientes() {
               <th className="px-4 py-3">Cidade/UF</th>
               {podeVerCarteiras && <th className="px-4 py-3">Carteira</th>}
               <th className="px-4 py-3">Classificação</th>
+              <th className="px-4 py-3">Cadastrado por</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
             {carregando ? (
               <tr>
-                <td colSpan={podeVerCarteiras ? 7 : 6} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
+                <td colSpan={colunas} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
                   Carregando...
                 </td>
               </tr>
             ) : erroLista ? (
               <tr>
-                <td colSpan={podeVerCarteiras ? 7 : 6} className="px-4 py-6 text-center text-red-600 dark:text-red-400">
+                <td colSpan={colunas} className="px-4 py-6 text-center text-red-600 dark:text-red-400">
                   {erroLista}
                 </td>
               </tr>
             ) : clientes.length === 0 ? (
               <tr>
-                <td colSpan={podeVerCarteiras ? 7 : 6} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
+                <td colSpan={colunas} className="px-4 py-6 text-center text-gray-400 dark:text-gray-500">
                   Nenhum cliente encontrado.
                 </td>
               </tr>
@@ -222,6 +224,7 @@ export default function Clientes() {
                       />
                     )}
                   </td>
+                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{cliente.criadoPor?.nome ?? '—'}</td>
                 </tr>
               ))
             )}
@@ -232,7 +235,7 @@ export default function Clientes() {
       {mostrarModal && (
         <ClienteFormModal
           carteiras={carteiras}
-          isAdmin={isAdmin}
+          podeEscolherCarteira={pode.escolherCarteiraNoCadastro(usuario?.role)}
           onFechar={() => setMostrarModal(false)}
           onSalvo={() => {
             setMostrarModal(false);

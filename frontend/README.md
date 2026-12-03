@@ -25,18 +25,18 @@ variável é lida no momento do build.
 
 | Rota                      | Tela                               | Perfis          |
 | ------------------------- | ---------------------------------- | --------------- |
-| `/`                       | Dashboard                          | Todos           |
+| `/`                       | Dashboard                          | ADMIN           |
 | `/clientes`               | Clientes, com busca e filtros      | Todos           |
-| `/clientes/classificacao` | Clientes bons, neutros e ruins     | Todos           |
+| `/clientes/classificacao` | Clientes bons, neutros e ruins     | Todos menos VENDEDOR |
 | `/clientes/:id`           | Detalhe do cliente                 | Todos           |
 | `/emprestimos`            | Empréstimos e renovações           | Todos           |
-| `/emprestimos/novo`       | Novo empréstimo ou renovação       | ADMIN, OPERADOR |
+| `/emprestimos/novo`       | Novo empréstimo ou renovação       | ADMIN, OPERADOR, VENDEDOR |
 | `/emprestimos/:id`        | Detalhe do empréstimo e pagamentos | Todos           |
-| `/liberacao`              | Fila de liberação                  | Todos           |
-| `/inadimplencia`          | Parcelas em atraso                 | Todos           |
-| `/relatorio-carteira`     | Relatório da carteira              | Todos           |
-| `/notificacoes`           | Central de notificações            | Todos           |
-| `/pacotes`                | Pacotes de empréstimo              | Todos (edição: ADMIN) |
+| `/liberacao`              | Fila de liberação                  | Todos menos VENDEDOR |
+| `/inadimplencia`          | Parcelas em atraso                 | Todos menos VENDEDOR |
+| `/relatorio-carteira`     | Relatório da carteira              | ADMIN           |
+| `/notificacoes`           | Central de notificações            | Todos menos VENDEDOR |
+| `/pacotes`                | Pacotes de empréstimo              | Todos menos VENDEDOR (edição: ADMIN) |
 | `/usuarios`               | Usuários                           | ADMIN           |
 | `/carteiras`              | Carteiras                          | ADMIN           |
 | `/relatorios`             | Relatórios em PDF e Excel          | ADMIN           |

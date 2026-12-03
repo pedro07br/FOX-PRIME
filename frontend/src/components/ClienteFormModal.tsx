@@ -14,6 +14,7 @@ import {
   telefoneValido,
 } from '../lib/documentos';
 import { hojeLocalISO } from '../lib/format';
+import { useAuth } from '../context/AuthContext';
 import type { Carteira, Cliente, TipoDocumento } from '../types';
 
 const TIPOS_DOCUMENTO: { valor: TipoDocumento; label: string }[] = [
@@ -143,16 +144,19 @@ function formDoCliente(cliente: Cliente): FormCliente {
 export function ClienteFormModal({
   cliente,
   carteiras,
-  isAdmin,
+  podeEscolherCarteira,
   onFechar,
   onSalvo,
 }: {
   cliente?: Cliente;
   carteiras: Carteira[];
-  isAdmin: boolean;
+  // Cadastro: ADMIN e LIBERACAO escolhem a carteira; OPERADOR/VENDEDOR usam a
+  // própria (o backend força). Edição: só ADMIN troca a carteira.
+  podeEscolherCarteira: boolean;
   onFechar: () => void;
   onSalvo: (cliente: Cliente) => void;
 }) {
+  const { usuario } = useAuth();
   const editando = !!cliente;
   const [abaAtiva, setAbaAtiva] = useState('dados');
   const [form, setForm] = useState(() => (cliente ? formDoCliente(cliente) : CLIENTE_VAZIO));
@@ -269,7 +273,7 @@ export function ClienteFormModal({
         salvo = await api.put<Cliente>(`/clientes/${cliente.id}`, {
           ...form,
           renda: form.renda === '' ? null : Number(form.renda),
-          carteiraId: isAdmin ? carteiraId || null : undefined,
+          carteiraId: podeEscolherCarteira ? carteiraId || null : undefined,
           motivoAlteracao: motivo,
         });
         onSalvo(salvo);
@@ -280,9 +284,9 @@ export function ClienteFormModal({
         ...form,
         dataNascimento: form.dataNascimento || undefined,
         renda: form.renda ? Number(form.renda) : undefined,
-        // Só tem efeito de verdade pra ADMIN — o backend ignora esse campo
-        // pra OPERADOR e usa a carteira dele automaticamente.
-        carteiraId: isAdmin ? carteiraId || null : undefined,
+        // Só tem efeito pra ADMIN/LIBERACAO — o backend ignora esse campo
+        // pra OPERADOR/VENDEDOR e usa a carteira deles automaticamente.
+        carteiraId: podeEscolherCarteira ? carteiraId || null : undefined,
       };
       salvo = await api.post<Cliente>('/clientes', payload);
       const novoCliente = salvo;
@@ -364,12 +368,25 @@ export function ClienteFormModal({
           <div className="flex-1 overflow-y-auto px-6 py-5">
             {abaAtiva === 'dados' && (
               <div className="grid gap-4 md:grid-cols-2">
-                {isAdmin && (
+                {!podeEscolherCarteira && !editando && (
+                  <p className="md:col-span-2 rounded-lg bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm text-gray-600 dark:text-gray-400">
+                    O cliente será cadastrado na sua carteira
+                    {usuario?.carteira?.nome ? (
+                      <>
+                        : <span className="font-medium text-gray-900 dark:text-gray-100">{usuario.carteira.nome}</span>
+                      </>
+                    ) : (
+                      '.'
+                    )}
+                  </p>
+                )}
+                {podeEscolherCarteira && (
                   <div className="md:col-span-2">
                     <label className={rotulo}>Carteira</label>
                     <select value={carteiraId} onChange={(e) => setCarteiraId(e.target.value)} className={campo}>
                       <option value="">Sem carteira (definir depois)</option>
-                      {carteiras.map((c) => (
+                      {/* Carteira desativada não recebe ninguém novo (a atual continua aparecendo). */}
+                      {carteiras.filter((c) => c.ativo || c.id === carteiraId).map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.nome}
                         </option>

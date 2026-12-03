@@ -60,9 +60,12 @@ As regras completas (cálculo de juros, atraso, classificação, liberação e r
 
 | Perfil        | Escopo                              | Pode                                                                                                                                 |
 | ------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **ADMIN**     | Todas as carteiras                  | Tudo: gerenciar usuários, carteiras e pacotes, cancelar empréstimos, excluir clientes, editar parcelas e exportar relatórios gerais. |
-| **OPERADOR**  | Somente a própria carteira          | Cadastrar clientes, criar empréstimos, registrar pagamentos e anexar documentos. Não cancela contratos nem exclui clientes.          |
-| **LIBERAÇÃO** | Todas as carteiras, somente leitura | Consultar clientes e contratos e anexar o comprovante de liberação que ativa o empréstimo.                                           |
+| **ADMIN**     | Todas as carteiras                  | Tudo: Dashboard e Relatórios (exclusivos dele), usuários, carteiras e pacotes, cancelar empréstimos, excluir clientes e editar parcelas. |
+| **OPERADOR**  | Somente a própria carteira          | Cadastrar e editar clientes, criar empréstimos, registrar pagamentos e anexar documentos. Não cancela contratos nem exclui clientes.     |
+| **LIBERAÇÃO** | Todas as carteiras                  | Consultar clientes e contratos, cadastrar clientes novos (escolhendo a carteira) e anexar o comprovante de liberação.                   |
+| **VENDEDOR**  | Somente a própria carteira (obrigatória) | Só cadastrar clientes (entram na carteira dele) e abrir empréstimos novos. Não vê Dashboard, Relatórios, cobrança nem liberação.  |
+
+Clientes e empréstimos mostram "Cadastrado por <nome completo>", e o empréstimo mostra também quem o liberou.
 
 ## Tecnologias
 

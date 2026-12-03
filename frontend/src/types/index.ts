@@ -1,4 +1,10 @@
-export type Role = 'ADMIN' | 'OPERADOR' | 'LIBERACAO';
+export type Role = 'ADMIN' | 'OPERADOR' | 'LIBERACAO' | 'VENDEDOR';
+
+/** Usuário resumido, como vem em "Cadastrado por" / "Registrado por". */
+export interface UsuarioResumo {
+  id: string;
+  nome: string;
+}
 
 export interface Carteira {
   id: string;
@@ -18,7 +24,7 @@ export interface Usuario {
   role: Role;
   ativo?: boolean;
   createdAt?: string;
-  // Só relevante pra OPERADOR — ver Carteira. ADMIN não usa (acesso total).
+  // Só relevante pra OPERADOR e VENDEDOR — ver Carteira. ADMIN não usa (acesso total).
   carteiraId?: string | null;
   carteira?: { id: string; nome: string } | null;
 }
@@ -56,6 +62,8 @@ export interface Cliente {
   // Nulo = sem carteira atribuída ainda (só ADMIN enxerga esse caso).
   carteiraId?: string | null;
   carteira?: { id: string; nome: string } | null;
+  // Quem cadastrou (nulo em clientes antigos sem registro — a tela mostra "—").
+  criadoPor?: UsuarioResumo | null;
   createdAt: string;
   documentos?: Documento[];
   emprestimos?: Emprestimo[];
@@ -97,6 +105,8 @@ export interface Documento {
   emprestimoId?: string | null;
   tipo: TipoDocumento;
   nomeOriginal: string;
+  // Quem anexou. No comprovante de liberação, é quem liberou o empréstimo.
+  enviadoPor?: UsuarioResumo | null;
   createdAt: string;
 }
 
@@ -158,6 +168,8 @@ export interface Emprestimo {
   formaPagamento: FormaPagamento;
   status: StatusEmprestimo;
   observacoes?: string | null;
+  // Quem cadastrou o contrato.
+  criadoPor?: UsuarioResumo | null;
   createdAt: string;
   parcelas?: Parcela[];
   pagamentos?: Pagamento[];

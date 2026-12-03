@@ -4,6 +4,7 @@ import { PageHeader } from '../components/PageHeader';
 import { IconPlus, IconShield, IconX } from '../components/icons';
 import { formatData, roleLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import { restritoACarteira } from '../lib/permissoes';
 import type { Carteira, Role, Usuario } from '../types';
 
 const USUARIO_VAZIO = {
@@ -44,9 +45,15 @@ function ModalUsuario({
     setErro(null);
     setSalvando(true);
     try {
-      // ADMIN não usa carteira (o backend zera de qualquer forma) — só manda
-      // o valor escolhido quando o perfil é OPERADOR.
-      const carteiraParaEnviar = form.role === 'OPERADOR' ? carteiraId || null : null;
+      // ADMIN/LIBERACAO não usam carteira (o backend zera de qualquer forma) —
+      // só manda o valor escolhido quando o perfil é OPERADOR ou VENDEDOR.
+      const carteiraParaEnviar = restritoACarteira(form.role) ? carteiraId || null : null;
+      if (restritoACarteira(form.role) && !carteiraParaEnviar) {
+        setErro(
+          `Todo ${form.role === 'VENDEDOR' ? 'vendedor' : 'operador'} precisa estar ligado a uma carteira. Escolha a carteira dele.`,
+        );
+        return;
+      }
       if (usuarioAlvo) {
         const payload: Record<string, unknown> = {
           nome: form.nome,
@@ -118,13 +125,15 @@ function ModalUsuario({
                 <option value="OPERADOR">Operador</option>
                 <option value="ADMIN">Administrador</option>
                 <option value="LIBERACAO">Liberação</option>
+                <option value="VENDEDOR">Vendedor</option>
               </select>
               <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                Administradores podem gerenciar usuários, pacotes, excluir clientes e editar parcelas manualmente.
-                Liberação só visualiza clientes e empréstimos (sem editar) e anexa comprovantes na tela de Liberação.
+                Só administradores veem o Dashboard e os Relatórios, gerenciam usuários e pacotes, excluem clientes e
+                editam parcelas manualmente. Liberação vê todas as carteiras, cadastra clientes e anexa comprovantes na
+                tela de Liberação. Vendedor só cadastra clientes e abre empréstimos, sempre dentro da carteira dele.
               </p>
             </div>
-            {form.role === 'OPERADOR' && (
+            {restritoACarteira(form.role) && (
               <div>
                 <label className={rotulo}>Carteira</label>
                 <select
@@ -134,14 +143,17 @@ function ModalUsuario({
                   className={campo}
                 >
                   <option value="">Selecione uma carteira</option>
-                  {carteiras.map((c) => (
+                  {/* Carteira desativada não recebe ninguém novo (a atual continua aparecendo). */}
+                  {carteiras.filter((c) => c.ativo || c.id === carteiraId).map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.nome}
                     </option>
                   ))}
                 </select>
                 <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                  Operador só enxerga e cadastra clientes dentro dessa carteira.
+                  {form.role === 'VENDEDOR'
+                    ? 'Obrigatório. O vendedor só enxerga essa carteira, e todo cliente que ele cadastrar entra nela.'
+                    : 'Obrigatório. O operador só enxerga e cadastra clientes dentro dessa carteira.'}
                 </p>
               </div>
             )}
@@ -302,14 +314,16 @@ export default function Usuarios() {
                             ? 'bg-brand-100 dark:bg-brand-600/25 text-brand-700 dark:text-brand-200'
                             : u.role === 'LIBERACAO'
                               ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
-                              : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'
+                              : u.role === 'VENDEDOR'
+                                ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'
                         }`}
                       >
                         {roleLabel[u.role] ?? u.role}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
-                      {u.role !== 'OPERADOR' ? (
+                      {!restritoACarteira(u.role) ? (
                         <span className="text-gray-400 dark:text-gray-500">Todas</span>
                       ) : (
                         u.carteira?.nome ?? <span className="text-amber-600 dark:text-amber-400">Sem carteira</span>
