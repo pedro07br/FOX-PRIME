@@ -1,11 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
-import { formatData, formatMoeda, statusEmprestimoLabel, tipoDocumentoLabel, classificacaoClienteLabel } from '../lib/format';
+import {
+  cadastroAlteradoRecentemente,
+  campoClienteLabel,
+  classificacaoClienteLabel,
+  formatData,
+  formatDataHora,
+  formatMoeda,
+  statusEmprestimoLabel,
+  tipoDocumentoLabel,
+} from '../lib/format';
 import { StatusBadge, ClassificacaoBadge } from '../components/StatusBadge';
-import { IconDownload, IconFileText, IconTrash, IconUpload } from '../components/icons';
+import { IconDownload, IconFileText, IconPencil, IconTrash, IconUpload } from '../components/icons';
+import { ClienteFormModal } from '../components/ClienteFormModal';
 import { useAuth } from '../context/AuthContext';
-import type { Cliente, ClassificacaoCliente, TipoDocumento } from '../types';
+import type { Carteira, Cliente, ClienteAlteracao, ClassificacaoCliente, TipoDocumento } from '../types';
+
+/** Valor legível de um campo no histórico (datas e renda formatadas). */
+function valorHistorico(campo: string, valor: string | null): string {
+  if (valor === null || valor === '') return '(vazio)';
+  if (campo === 'dataNascimento') return formatData(`${valor}T12:00:00`);
+  if (campo === 'renda') return formatMoeda(valor);
+  return valor;
+}
 
 const TIPOS_DOCUMENTO: TipoDocumento[] = [
   'IDENTIFICACAO',
@@ -30,6 +48,9 @@ export default function ClienteDetalhe() {
   const [erro, setErro] = useState<string | null>(null);
   const [salvandoClassificacao, setSalvandoClassificacao] = useState(false);
   const [excluindo, setExcluindo] = useState(false);
+  const [editando, setEditando] = useState(false);
+  const [carteiras, setCarteiras] = useState<Carteira[]>([]);
+  const [alteracoes, setAlteracoes] = useState<ClienteAlteracao[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function carregar() {
@@ -39,6 +60,7 @@ export default function ClienteDetalhe() {
     try {
       const dados = await api.get<Cliente>(`/clientes/${id}`);
       setCliente(dados);
+      carregarAlteracoes();
     } catch (err) {
       setErro(err instanceof ApiError ? err.message : 'Não foi possível carregar o cliente.');
     } finally {
@@ -46,10 +68,29 @@ export default function ClienteDetalhe() {
     }
   }
 
+  // Histórico de edições do cadastro. Falha aqui não impede de ver o
+  // cliente — a seção só fica vazia.
+  async function carregarAlteracoes() {
+    if (!id) return;
+    try {
+      setAlteracoes(await api.get<ClienteAlteracao[]>(`/clientes/${id}/alteracoes`));
+    } catch {
+      setAlteracoes([]);
+    }
+  }
+
   useEffect(() => {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  // Só ADMIN escolhe/troca a carteira no formulário de edição.
+  useEffect(() => {
+    if (usuario?.role !== 'ADMIN') return;
+    api.get<Carteira[]>('/carteiras').then(setCarteiras).catch(() => {
+      // silencioso: sem a lista, o seletor de carteira só fica vazio
+    });
+  }, [usuario?.role]);
 
   async function handleUpload() {
     const arquivo = inputRef.current?.files?.[0];
@@ -128,6 +169,8 @@ export default function ClienteDetalhe() {
   }
 
   const resumo = cliente.resumoFinanceiro;
+  const ultimaAlteracao = alteracoes[0];
+  const mostrarAvisoAlteracao = cadastroAlteradoRecentemente(cliente.dadosAlteradosEm);
 
   return (
     <div className="space-y-6">
@@ -151,34 +194,63 @@ export default function ClienteDetalhe() {
           </p>
         </div>
 
-        {usuario?.role === 'ADMIN' && (
-          <div className="flex items-start gap-3">
-            <div className="text-right">
-              <label className="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">Classificação manual</label>
-              <select
-                disabled={salvandoClassificacao}
-                value={cliente.classificacaoManual ?? ''}
-                onChange={(e) => handleClassificacaoManual(e.target.value)}
-                className="rounded-lg border border-gray-300 dark:border-gray-700 px-2.5 py-1.5 text-sm disabled:opacity-60"
-              >
-                <option value="">Automática ({classificacaoClienteLabel[cliente.classificacaoAutomatica ?? 'NEUTRO']})</option>
-                <option value="BOM">Forçar: Bom cliente</option>
-                <option value="RUIM">Forçar: Cliente ruim</option>
-                <option value="NEUTRO">Forçar: Neutro</option>
-              </select>
-            </div>
+        <div className="flex items-start gap-3">
+          {podeEditar && (
             <button
-              onClick={handleExcluir}
-              disabled={excluindo}
-              title="Excluir cliente"
-              className="flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-800/60 px-3 py-1.5 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-60"
+              onClick={() => setEditando(true)}
+              className="flex items-center gap-1.5 self-end rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
             >
-              <IconTrash className="h-4 w-4" />
-              {excluindo ? 'Excluindo...' : 'Excluir'}
+              <IconPencil className="h-4 w-4" />
+              Editar cadastro
             </button>
-          </div>
-        )}
+          )}
+          {usuario?.role === 'ADMIN' && (
+            <>
+              <div className="text-right">
+                <label className="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400">Classificação manual</label>
+                <select
+                  disabled={salvandoClassificacao}
+                  value={cliente.classificacaoManual ?? ''}
+                  onChange={(e) => handleClassificacaoManual(e.target.value)}
+                  className="rounded-lg border border-gray-300 dark:border-gray-700 px-2.5 py-1.5 text-sm disabled:opacity-60"
+                >
+                  <option value="">Automática ({classificacaoClienteLabel[cliente.classificacaoAutomatica ?? 'NEUTRO']})</option>
+                  <option value="BOM">Forçar: Bom cliente</option>
+                  <option value="RUIM">Forçar: Cliente ruim</option>
+                  <option value="NEUTRO">Forçar: Neutro</option>
+                </select>
+              </div>
+              <button
+                onClick={handleExcluir}
+                disabled={excluindo}
+                title="Excluir cliente"
+                className="flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-800/60 px-3 py-1.5 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-60"
+              >
+                <IconTrash className="h-4 w-4" />
+                {excluindo ? 'Excluindo...' : 'Excluir'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
+
+      {mostrarAvisoAlteracao && (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-900 dark:text-amber-200">
+          <p className="font-semibold">
+            Cadastro alterado em {formatDataHora(cliente.dadosAlteradosEm)}
+            {ultimaAlteracao?.usuario?.nome && ` por ${ultimaAlteracao.usuario.nome}`}
+          </p>
+          {ultimaAlteracao && ultimaAlteracao.camposAlterados.length > 0 && (
+            <p className="mt-0.5">
+              Mudou: {ultimaAlteracao.camposAlterados.map((c) => campoClienteLabel[c] ?? c).join(', ')}
+              {ultimaAlteracao.motivo && ` — ${ultimaAlteracao.motivo}`}
+            </p>
+          )}
+          <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300/80">
+            Confira os dados abaixo antes de cobrar. Detalhes no histórico de alterações, no fim da página.
+          </p>
+        </div>
+      )}
 
       {resumo && (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
@@ -221,12 +293,15 @@ export default function ClienteDetalhe() {
             <dd className="text-gray-900 dark:text-gray-100">{cliente.renda ? formatMoeda(cliente.renda) : '-'}</dd>
             <dt className="text-gray-500 dark:text-gray-400">Endereço</dt>
             <dd className="text-gray-900 dark:text-gray-100">
-              {[cliente.endereco, cliente.numero, cliente.bairro].filter(Boolean).join(', ') || '-'}
+              {[cliente.endereco, cliente.numero, cliente.complemento, cliente.bairro].filter(Boolean).join(', ') || '-'}
             </dd>
             <dt className="text-gray-500 dark:text-gray-400">Cidade/UF</dt>
             <dd className="text-gray-900 dark:text-gray-100">
               {[cliente.cidade, cliente.estado].filter(Boolean).join('/') || '-'}
+              {cliente.cep && ` · CEP ${cliente.cep}`}
             </dd>
+            <dt className="text-gray-500 dark:text-gray-400">Veículo</dt>
+            <dd className="text-gray-900 dark:text-gray-100">{cliente.veiculo || '-'}</dd>
           </dl>
           {cliente.observacoes && (
             <p className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-800 p-3 text-sm text-gray-600 dark:text-gray-400">{cliente.observacoes}</p>
@@ -349,6 +424,54 @@ export default function ClienteDetalhe() {
           <p className="text-sm text-gray-400 dark:text-gray-500">Nenhum empréstimo registrado.</p>
         )}
       </div>
+
+      <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
+        <h2 className="mb-3 text-sm font-semibold text-gray-700 dark:text-gray-300">Histórico de alterações do cadastro</h2>
+        {alteracoes.length === 0 ? (
+          <p className="text-sm text-gray-400 dark:text-gray-500">Nenhuma alteração desde o cadastro.</p>
+        ) : (
+          <ul className="space-y-3">
+            {alteracoes.map((alt) => (
+              <li key={alt.id} className="rounded-lg border border-gray-100 dark:border-gray-800 px-3 py-2 text-sm">
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {formatDataHora(alt.data)}
+                  {alt.usuario?.nome && ` · ${alt.usuario.nome}`}
+                </p>
+                {alt.motivo && <p className="mt-0.5 font-medium text-gray-800 dark:text-gray-200">{alt.motivo}</p>}
+                {alt.alteracoes ? (
+                  <ul className="mt-1 space-y-0.5">
+                    {alt.alteracoes.map((a) => (
+                      <li key={a.campo} className="text-gray-700 dark:text-gray-300">
+                        <span className="font-medium">{campoClienteLabel[a.campo] ?? a.campo}:</span>{' '}
+                        <span className="text-gray-400 line-through dark:text-gray-500">{valorHistorico(a.campo, a.antes)}</span>
+                        {' → '}
+                        <span>{valorHistorico(a.campo, a.depois)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-gray-700 dark:text-gray-300">
+                    Campos: {alt.camposAlterados.map((c) => campoClienteLabel[c] ?? c).join(', ') || '-'}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {editando && (
+        <ClienteFormModal
+          cliente={cliente}
+          carteiras={carteiras}
+          isAdmin={usuario?.role === 'ADMIN'}
+          onFechar={() => setEditando(false)}
+          onSalvo={() => {
+            setEditando(false);
+            carregar();
+          }}
+        />
+      )}
     </div>
   );
 }

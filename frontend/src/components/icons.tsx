@@ -263,3 +263,12 @@ export function IconRefresh(props: IconProps) {
     </svg>
   );
 }
+
+export function IconPencil(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5z" />
+      <path d="M14.5 5.5l4 4" />
+    </svg>
+  );
+}

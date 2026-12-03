@@ -28,6 +28,7 @@ interface DadosClienteEntrada {
   complemento?: string | null;
   renda?: number | null;
   observacoes?: string | null;
+  veiculo?: string | null;
   [chave: string]: unknown;
 }
 
@@ -61,6 +62,7 @@ export function prepararClienteParaSalvar(dados: DadosClienteEntrada): Record<st
   if ('numero' in dados) resultado.numero = criptografar(dados.numero ?? null);
   if ('complemento' in dados) resultado.complemento = criptografar(dados.complemento ?? null);
   if ('observacoes' in dados) resultado.observacoes = criptografar(dados.observacoes ?? null);
+  if ('veiculo' in dados) resultado.veiculo = criptografar(dados.veiculo ?? null);
 
   if ('dataNascimento' in dados) {
     resultado.dataNascimento = dados.dataNascimento ? criptografar(dados.dataNascimento.toISOString()) : null;
@@ -85,6 +87,7 @@ const CAMPOS_CIFRADOS_SIMPLES = [
   'numero',
   'complemento',
   'observacoes',
+  'veiculo',
 ] as const;
 
 /**

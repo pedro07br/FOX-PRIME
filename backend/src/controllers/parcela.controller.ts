@@ -51,7 +51,7 @@ export async function listarParcelasAtrasadas(req: Request, res: Response) {
     where: { status: 'ATRASADO', ...(Object.keys(escopo).length > 0 ? { emprestimo: { cliente: escopo } } : {}) },
     include: {
       emprestimo: {
-        include: { cliente: { select: { id: true, nomeCompleto: true, cpf: true, telefone: true } } },
+        include: { cliente: { select: { id: true, nomeCompleto: true, cpf: true, telefone: true, dadosAlteradosEm: true } } },
       },
       pagamentos: { orderBy: { dataPagamento: 'desc' }, take: 5 },
     },

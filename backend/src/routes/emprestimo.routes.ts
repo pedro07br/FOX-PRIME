@@ -16,9 +16,10 @@ router.use(autenticar);
 router.get('/', asyncHandler(emprestimoController.listarEmprestimos));
 router.get('/:id', asyncHandler(emprestimoController.obterEmprestimo));
 router.post('/', permitir('ADMIN', 'OPERADOR'), asyncHandler(emprestimoController.criarEmprestimo));
+// Só cancelamento, só ADMIN — ver atualizarStatusEmprestimo.
 router.patch(
   '/:id/status',
-  permitir('ADMIN', 'OPERADOR'),
+  permitir('ADMIN'),
   asyncHandler(emprestimoController.atualizarStatusEmprestimo),
 );
 router.post(

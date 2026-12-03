@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { registrarLog } from '../services/auditoria.service';
 import * as relatorioService from '../services/relatorio.service';
+import { inicioDoDiaNegocio, intervaloVencimentoHoje, meiaNoiteAposVencimento } from '../services/calculo.service';
 import { gerarPdfTabela, gerarXlsxTabela, type TabelaRelatorio } from '../services/relatorioExport.service';
 
 const formatoSchema = z.enum(['pdf', 'xlsx']).default('pdf');
@@ -50,15 +51,15 @@ export async function exportarInadimplencia(req: Request, res: Response) {
   await exportarTabela(req, res, filtros.formato, 'relatorio-inadimplencia', tabela, 'inadimplencia');
 }
 
+// "Hoje"/"mês atual" no fuso de Brasília, não no fuso do servidor (Docker roda em UTC).
 function inicioDoMesAtual(): Date {
-  const hoje = new Date();
-  return new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+  const { inicio: hoje } = intervaloVencimentoHoje();
+  return inicioDoDiaNegocio(new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth(), 1)));
 }
 
 function fimDoDiaAtual(): Date {
-  const hoje = new Date();
-  hoje.setHours(23, 59, 59, 999);
-  return hoje;
+  const { inicio: hoje } = intervaloVencimentoHoje();
+  return new Date(meiaNoiteAposVencimento(hoje).getTime() - 1);
 }
 
 const filtrosFinanceiroSchema = z.object({
@@ -71,8 +72,14 @@ export async function exportarFinanceiro(req: Request, res: Response) {
   const filtros = filtrosFinanceiroSchema.parse(req.query);
   // Sem período informado, assume o mês corrente — evita puxar a base de
   // pagamentos inteira sem querer.
-  const dataInicio = filtros.dataInicio ?? inicioDoMesAtual();
-  const dataFim = filtros.dataFim ?? fimDoDiaAtual();
+  // dataInicio/dataFim chegam como dia de calendário (meia-noite UTC);
+  // dataPagamento tem hora. Convertendo para o dia inteiro em Brasília, o
+  // período "até hoje" passa a incluir os pagamentos de hoje (antes o filtro
+  // parava em 21:00 do dia anterior).
+  const dataInicio = filtros.dataInicio ? inicioDoDiaNegocio(filtros.dataInicio) : inicioDoMesAtual();
+  const dataFim = filtros.dataFim
+    ? new Date(meiaNoiteAposVencimento(filtros.dataFim).getTime() - 1)
+    : fimDoDiaAtual();
 
   const tabela = await relatorioService.relatorioFinanceiro({ dataInicio, dataFim });
   await exportarTabela(req, res, filtros.formato, 'relatorio-financeiro', tabela, 'financeiro');

@@ -3,10 +3,23 @@ export function formatMoeda(valor: string | number | null | undefined): string {
   return numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+// Datas sem hora (vencimento, contratação, data de pagamento digitada num
+// <input type="date">) são gravadas como meia-noite UTC do dia escolhido
+// ("2026-12-02" -> 2026-12-02T00:00:00.000Z). Formatadas no fuso do
+// navegador (Brasília, UTC-3), viravam 01/12 — um dia ANTES do vencimento
+// real, o que fazia a parcela parecer "vencida ontem e sem juros". Para esses
+// valores, o dia é lido em UTC, que é o dia de calendário que foi digitado.
+function ehDataSemHora(d: Date): boolean {
+  return (
+    d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0
+  );
+}
+
 export function formatData(data: string | Date | null | undefined): string {
   if (!data) return '-';
   const d = typeof data === 'string' ? new Date(data) : data;
-  return d.toLocaleDateString('pt-BR');
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('pt-BR', ehDataSemHora(d) ? { timeZone: 'UTC' } : undefined);
 }
 
 export function formatDataHora(data: string | Date | null | undefined): string {
@@ -70,6 +83,40 @@ export const tipoContratoLabel: Record<string, string> = {
   DIARIO: 'Diário',
 };
 
+// Nome legível dos campos do cadastro de cliente — usado no histórico de
+// alterações e no aviso de "cadastro alterado" pra quem cobra.
+export const campoClienteLabel: Record<string, string> = {
+  nomeCompleto: 'Nome',
+  cpf: 'CPF',
+  rg: 'RG',
+  dataNascimento: 'Data de nascimento',
+  telefone: 'Telefone',
+  whatsapp: 'WhatsApp',
+  email: 'E-mail',
+  cep: 'CEP',
+  endereco: 'Endereço',
+  numero: 'Número',
+  complemento: 'Complemento',
+  bairro: 'Bairro',
+  cidade: 'Cidade',
+  estado: 'Estado',
+  veiculo: 'Veículo',
+  profissao: 'Profissão',
+  renda: 'Renda',
+  observacoes: 'Observações',
+  carteiraId: 'Carteira',
+};
+
+// Por quantos dias um cadastro editado continua sinalizado como "alterado
+// recentemente" nas listas usadas por quem cobra.
+export const DIAS_AVISO_CADASTRO_ALTERADO = 30;
+
+export function cadastroAlteradoRecentemente(data: string | null | undefined): boolean {
+  if (!data) return false;
+  const diffMs = Date.now() - new Date(data).getTime();
+  return diffMs >= 0 && diffMs <= DIAS_AVISO_CADASTRO_ALTERADO * 24 * 60 * 60 * 1000;
+}
+
 export const classificacaoClienteLabel: Record<string, string> = {
   BOM: 'Bom cliente',
   RUIM: 'Cliente ruim',
@@ -84,3 +131,19 @@ export const roleLabel: Record<string, string> = {
   OPERADOR: 'Operador',
   LIBERACAO: 'Liberação',
 };
+
+// Data/hora LOCAIS (do navegador, Brasília) no formato que <input type="date">
+// e <input type="datetime-local"> esperam. `toISOString().slice(...)` dá a
+// hora em UTC: das 21:00 em diante já virava o dia seguinte, e a data de
+// pagamento era gravada 3 horas adiantada.
+function doisDigitos(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function hojeLocalISO(agora: Date = new Date()): string {
+  return `${agora.getFullYear()}-${doisDigitos(agora.getMonth() + 1)}-${doisDigitos(agora.getDate())}`;
+}
+
+export function agoraLocalInput(agora: Date = new Date()): string {
+  return `${hojeLocalISO(agora)}T${doisDigitos(agora.getHours())}:${doisDigitos(agora.getMinutes())}`;
+}

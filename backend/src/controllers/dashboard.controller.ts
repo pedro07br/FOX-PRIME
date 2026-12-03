@@ -2,17 +2,17 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/prisma';
 import { escopoCarteiraCliente } from '../utils/escopoCarteira';
+import { intervaloVencimentoHoje } from '../services/calculo.service';
 import { descriptografarCliente } from '../services/clienteCripto.service';
 import { registrarLog } from '../services/auditoria.service';
 import { gerarPdfTabela, gerarXlsxTabela, type TabelaRelatorio } from '../services/relatorioExport.service';
 
 export async function resumoDashboard(req: Request, res: Response) {
-  const inicioHoje = new Date();
-  inicioHoje.setHours(0, 0, 0, 0);
-  const fimHoje = new Date();
-  fimHoje.setHours(23, 59, 59, 999);
-  const em7Dias = new Date();
-  em7Dias.setDate(em7Dias.getDate() + 7);
+  // Vencimento é gravado como meia-noite UTC do dia de calendário — ver
+  // intervaloVencimentoHoje em calculo.service.ts (setHours local deixava as
+  // parcelas de hoje de fora num servidor em BRT).
+  const { inicio: inicioHoje } = intervaloVencimentoHoje();
+  const { fim: em7Dias } = intervaloVencimentoHoje(new Date(), 7);
 
   // Operador só vê os números da própria carteira; admin vê tudo (ou filtra
   // por ?carteiraId=). Ver escopoCarteira.ts. Sem isso, um OPERADOR veria os
@@ -39,7 +39,8 @@ export async function resumoDashboard(req: Request, res: Response) {
     vencimentoProximo,
   ] = await Promise.all([
     prisma.cliente.count({ where: escopo }),
-    prisma.emprestimo.count({ where: { status: 'ATIVO', ...filtroCliente } }),
+    // Em andamento: ATIVO e ATRASADO (o status do empréstimo agora acompanha as parcelas).
+    prisma.emprestimo.count({ where: { status: { in: ['ATIVO', 'ATRASADO'] }, ...filtroCliente } }),
     prisma.emprestimo.count({ where: { status: 'QUITADO', ...filtroCliente } }),
     prisma.emprestimo.aggregate({
       _sum: { valorLiberado: true },
@@ -209,10 +210,7 @@ async function buscarListasCarteira(req: Request) {
   const escopo = escopoCarteiraCliente(req);
   const filtroCliente = Object.keys(escopo).length > 0 ? { cliente: escopo } : {};
 
-  const inicioHoje = new Date();
-  inicioHoje.setHours(0, 0, 0, 0);
-  const fimHoje = new Date();
-  fimHoje.setHours(23, 59, 59, 999);
+  const { inicio: inicioHoje, fim: fimHoje } = intervaloVencimentoHoje();
 
   const [parcelasAtrasadas, parcelasVenceHoje, clientesComEmprestimoAtivo] = await Promise.all([
     // Quem não pagou: parcela(s) já vencida(s) e ainda em aberto.

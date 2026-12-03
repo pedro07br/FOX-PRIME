@@ -1,11 +1,13 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/prisma';
-import { AppError, ForbiddenError, NotFoundError } from '../utils/errors';
+import { AppError, NotFoundError } from '../utils/errors';
 import { registrarLog } from '../services/auditoria.service';
 import {
+  calcularEncargosParcela,
   calcularValorTotalEmprestimo,
   gerarCronogramaParcelas,
+  intervaloVencimentoHoje,
   VALOR_TOTAL_MAXIMO,
 } from '../services/calculo.service';
 import { descriptografarCliente, hashParaBuscaDigitos } from '../services/clienteCripto.service';
@@ -118,7 +120,74 @@ export async function obterEmprestimo(req: Request, res: Response) {
   if (!emprestimo) throw new NotFoundError('Empréstimo');
   if (!dentroDaCarteira(req, emprestimo.cliente.carteiraId)) throw new NotFoundError('Empréstimo');
 
-  res.json({ ...emprestimo, cliente: descriptografarCliente(emprestimo.cliente) });
+  res.json({
+    ...emprestimo,
+    parcelas: parcelasComEncargosDoMomento(emprestimo),
+    cliente: descriptografarCliente(emprestimo.cliente),
+  });
+}
+
+/**
+ * O job grava juros/multa a cada 15 min; entre uma rodada e outra (logo após
+ * o horário-limite ou a meia-noite) a parcela ainda aparece com o valor
+ * antigo, e a janela de pagamento sugeria esse saldo — o pagamento ficava
+ * PARCIAL com centavos sobrando. Aqui só a RESPOSTA recebe os encargos do
+ * momento (mesmo cálculo do registro de pagamento); nada é gravado, e nunca
+ * mostra menos do que já está gravado.
+ */
+function parcelasComEncargosDoMomento<
+  P extends {
+    status: string;
+    dataVencimento: Date;
+    horaLimite: string;
+    valorPrevisto: unknown;
+    valorPago: unknown;
+    valorAtualizado: unknown;
+    jurosAtraso: unknown;
+    horasAtraso: number;
+    diasAtraso: number;
+  },
+>(emprestimo: {
+  status: string;
+  multaAtrasoPercentual: unknown;
+  jurosAtrasoDiaPercentual: unknown;
+  multaHoraAtrasoTipo: 'FIXO' | 'PERCENTUAL';
+  multaHoraAtrasoValor: unknown;
+  multaHoraAtrasoLimiteVezes: number;
+  parcelas: P[];
+}): P[] {
+  if (!['ATIVO', 'ATRASADO'].includes(emprestimo.status)) return emprestimo.parcelas;
+
+  const agora = new Date();
+  return emprestimo.parcelas.map((p) => {
+    if (!['PENDENTE', 'PARCIAL', 'ATRASADO'].includes(p.status)) return p;
+
+    const encargos = calcularEncargosParcela({
+      dataVencimento: p.dataVencimento,
+      horaLimite: p.horaLimite,
+      valorPrevisto: Number(p.valorPrevisto),
+      valorPago: Number(p.valorPago),
+      condicoes: {
+        multaAtrasoPercentual: Number(emprestimo.multaAtrasoPercentual),
+        jurosAtrasoDiaPercentual: Number(emprestimo.jurosAtrasoDiaPercentual),
+        multaHoraAtrasoTipo: emprestimo.multaHoraAtrasoTipo,
+        multaHoraAtrasoValor: Number(emprestimo.multaHoraAtrasoValor),
+        multaHoraAtrasoLimiteVezes: emprestimo.multaHoraAtrasoLimiteVezes,
+      },
+      agora,
+    });
+
+    if (encargos.valorAtualizado <= Number(p.valorAtualizado)) return p;
+
+    return {
+      ...p,
+      horasAtraso: encargos.horasAtraso,
+      diasAtraso: encargos.diasAtraso,
+      jurosAtraso: encargos.jurosAtraso,
+      valorAtualizado: encargos.valorAtualizado,
+      status: encargos.diasAtraso > 0 ? 'ATRASADO' : p.status,
+    };
+  });
 }
 
 export async function criarEmprestimo(req: Request, res: Response) {
@@ -300,6 +369,31 @@ export async function anexarComprovanteLiberacao(req: Request, res: Response) {
   // nenhum pagamento de verdade tenha sido registrado.
   const vaiAtivar = emprestimo.status === 'EM_ANALISE';
 
+  // Os vencimentos são calculados no cadastro do empréstimo. Se a liberação
+  // (o dinheiro saindo de fato) demora e o 1º vencimento já chegou, o
+  // contrato nasceria com parcela vencida e cobrando juros de um dinheiro que
+  // o cliente acabou de receber. Nesse caso o cronograma inteiro é empurrado
+  // pelos dias de atraso da liberação, mantendo a mesma distância entre
+  // contratação e 1º vencimento (e pulando domingo no DIARIO). Se o 1º
+  // vencimento ainda está no futuro, nada muda.
+  const { inicio: hojeNegocio } = intervaloVencimentoHoje();
+  const diasAtrasoLiberacao = Math.round(
+    (hojeNegocio.getTime() - emprestimo.dataContratacao.getTime()) / (24 * 60 * 60 * 1000),
+  );
+  const novoCronograma =
+    vaiAtivar && diasAtrasoLiberacao > 0 && emprestimo.primeiroVencimento.getTime() <= hojeNegocio.getTime()
+      ? gerarCronogramaParcelas({
+          quantidadeParcelas: emprestimo.quantidadeParcelas,
+          valorParcela: Number(emprestimo.valorParcela),
+          valorTotal: Number(emprestimo.valorTotal),
+          primeiroVencimento: new Date(
+            emprestimo.primeiroVencimento.getTime() + diasAtrasoLiberacao * 24 * 60 * 60 * 1000,
+          ),
+          horaLimite: emprestimo.horaLimitePagamento,
+          tipoContrato: emprestimo.tipoContrato,
+        })
+      : null;
+
   const documento = await prisma.$transaction(async (tx) => {
     const novoDocumento = await tx.documento.create({
       data: {
@@ -318,8 +412,21 @@ export async function anexarComprovanteLiberacao(req: Request, res: Response) {
     if (vaiAtivar) {
       await tx.emprestimo.update({
         where: { id: emprestimo.id },
-        data: { status: 'ATIVO', dataLiberacao: new Date() },
+        data: {
+          status: 'ATIVO',
+          dataLiberacao: new Date(),
+          ...(novoCronograma ? { primeiroVencimento: novoCronograma[0].dataVencimento } : {}),
+        },
       });
+    }
+
+    if (novoCronograma) {
+      for (const p of novoCronograma) {
+        await tx.parcela.updateMany({
+          where: { emprestimoId: emprestimo.id, numero: p.numero },
+          data: { dataVencimento: p.dataVencimento },
+        });
+      }
     }
 
     return novoDocumento;
@@ -330,7 +437,17 @@ export async function anexarComprovanteLiberacao(req: Request, res: Response) {
     acao: 'ANEXAR_COMPROVANTE_LIBERACAO',
     entidade: 'Emprestimo',
     entidadeId: emprestimo.id,
-    detalhes: { documentoId: documento.id, statusAnterior: emprestimo.status },
+    detalhes: {
+      documentoId: documento.id,
+      statusAnterior: emprestimo.status,
+      ...(novoCronograma
+        ? {
+            vencimentosReajustados: true,
+            primeiroVencimentoAnterior: emprestimo.primeiroVencimento,
+            primeiroVencimentoNovo: novoCronograma[0].dataVencimento,
+          }
+        : {}),
+    },
   });
 
   const atualizado = await prisma.emprestimo.findUnique({
@@ -346,8 +463,16 @@ export async function anexarComprovanteLiberacao(req: Request, res: Response) {
   res.status(201).json(atualizado && { ...atualizado, cliente: descriptografarCliente(atualizado.cliente) });
 }
 
+// Mudança manual de status é só pra CANCELAR (decisão de ADMIN — a rota já
+// exige ADMIN). Os outros status têm caminho próprio e não podem ser forçados:
+// ATIVO vem do comprovante de liberação, ATRASADO/ATIVO acompanham as parcelas
+// (ver statusEmprestimo.service.ts) e QUITADO vem do último pagamento. Antes
+// qualquer OPERADOR podia, pela API, marcar QUITADO sem pagamento nenhum ou
+// "ressuscitar" um empréstimo cancelado.
 const statusSchema = z.object({
-  status: z.enum(['EM_ANALISE', 'ATIVO', 'QUITADO', 'ATRASADO', 'CANCELADO']),
+  status: z.literal('CANCELADO', {
+    errorMap: () => ({ message: 'Pela tela, um empréstimo só pode ser cancelado.' }),
+  }),
 });
 
 export async function atualizarStatusEmprestimo(req: Request, res: Response) {
@@ -360,27 +485,11 @@ export async function atualizarStatusEmprestimo(req: Request, res: Response) {
   if (!emprestimo) throw new NotFoundError('Empréstimo');
   if (!dentroDaCarteira(req, emprestimo.cliente.carteiraId)) throw new NotFoundError('Empréstimo');
 
-  // Cancelar um empréstimo é uma decisão só de ADMIN — operador (e o papel
-  // Liberação, que nem chega a esta rota) não pode encerrar um contrato por
-  // esse caminho.
-  if (status === 'CANCELADO' && req.usuario?.role !== 'ADMIN') {
-    throw new ForbiddenError('Apenas administradores podem cancelar um empréstimo.');
+  if (emprestimo.status === 'QUITADO') {
+    throw new AppError('Este empréstimo já foi quitado e não pode ser cancelado.', 400);
   }
-
-  // ATIVO só pode ser alcançado através do anexo do comprovante de liberação
-  // (POST /emprestimos/:id/comprovante) — bloqueado aqui pra não abrir um
-  // atalho que "ativa" um empréstimo sem comprovante nenhum anexado.
-  if (status === 'ATIVO' && emprestimo.status !== 'ATIVO') {
-    const temComprovante = await prisma.documento.findFirst({
-      where: { emprestimoId: emprestimo.id, tipo: 'COMPROVANTE_LIBERACAO' },
-      select: { id: true },
-    });
-    if (!temComprovante) {
-      throw new AppError(
-        'Não é possível ativar um empréstimo sem o comprovante de liberação. Anexe o comprovante na página do empréstimo.',
-        400,
-      );
-    }
+  if (emprestimo.status === 'CANCELADO') {
+    throw new AppError('Este empréstimo já está cancelado.', 400);
   }
 
   const atualizado = await prisma.emprestimo.update({
@@ -388,8 +497,7 @@ export async function atualizarStatusEmprestimo(req: Request, res: Response) {
     data: { status },
   });
 
-  // Mudança manual de status (ex: admin marca como QUITADO ou CANCELADO)
-  // também pode afetar a classificação bom/ruim do cliente.
+  // Cancelar também pode afetar a classificação bom/ruim do cliente.
   await recalcularClassificacaoCliente(atualizado.clienteId);
 
   await registrarLog({

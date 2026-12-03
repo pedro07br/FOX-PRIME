@@ -26,6 +26,43 @@ export function mensagemPagamentoRegistrado(nomeCliente: string) {
 }
 
 /**
+ * Cria a notificação "Pagamento não registrado" de uma parcela UMA ÚNICA
+ * VEZ. A marcação `notificacaoAtrasoEnviada` é feita com `updateMany`
+ * condicionado a `false`, na mesma transação da criação da notificação:
+ * se duas execuções do job (ou duas instâncias do servidor) pegarem a mesma
+ * parcela ao mesmo tempo, só uma consegue virar a flag e só ela cria a
+ * notificação; e se a criação falhar, a flag volta junto com o rollback e a
+ * próxima execução tenta de novo.
+ *
+ * Retorna true se a notificação foi criada agora.
+ */
+export async function notificarPagamentoNaoRegistrado(parcela: {
+  id: string;
+  emprestimoId: string;
+  horaLimite: string;
+  emprestimo: { clienteId: string; cliente: { nomeCompleto: string } };
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.parcela.updateMany({
+      where: { id: parcela.id, notificacaoAtrasoEnviada: false },
+      data: { notificacaoAtrasoEnviada: true },
+    });
+    if (count === 0) return false;
+
+    await tx.notificacao.create({
+      data: {
+        tipo: 'PAGAMENTO_NAO_REGISTRADO',
+        clienteId: parcela.emprestimo.clienteId,
+        emprestimoId: parcela.emprestimoId,
+        parcelaId: parcela.id,
+        mensagem: mensagemPagamentoNaoRegistrado(parcela.emprestimo.cliente.nomeCompleto, parcela.horaLimite),
+      },
+    });
+    return true;
+  });
+}
+
+/**
  * `escopoCliente` é o fragmento de `where` devolvido por
  * `escopoCarteiraCliente(req)` (ver utils/escopoCarteira.ts): `{}` pra quem
  * enxerga tudo (ADMIN/LIBERACAO) ou `{ carteiraId }` pra um OPERADOR restrito
@@ -66,7 +103,10 @@ export async function marcarNotificacaoComoLida(id: string, escopoCliente: Recor
   const where: Record<string, unknown> = { id };
   if (Object.keys(escopoCliente).length > 0) where.cliente = escopoCliente;
 
-  const { count } = await prisma.notificacao.updateMany({ where, data: { lida: true } });
+  const { count } = await prisma.notificacao.updateMany({
+    where,
+    data: { lida: true },
+  });
   if (count === 0) throw new NotFoundError('Notificação');
 
   return prisma.notificacao.findUnique({ where: { id } });

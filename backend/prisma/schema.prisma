@@ -109,6 +109,9 @@ model Cliente {
   complemento    String?  @db.Text
   renda          String?  @db.Text // armazenado cifrado como string
   observacoes    String?  @db.Text
+  // Veículo atual do cliente (modelo, cor, placa) — ajuda quem cobra a
+  // localizar o cliente. Cifrado como os demais dados pessoais.
+  veiculo        String?  @db.Text
 
   // --- Campos não sensíveis isoladamente: ficam em texto plano para
   // permitir filtros/relatórios agregados sem precisar decifrar tudo ---
@@ -132,6 +135,15 @@ model Cliente {
   // ainda, visível só para ADMIN até alguém atribuir uma.
   carteiraId String?
   carteira   Carteira? @relation(fields: [carteiraId], references: [id])
+
+  // Última vez que algum dado cadastral (endereço, telefone, veículo...)
+  // foi alterado depois do cadastro. Serve pra sinalizar "cadastro
+  // alterado recentemente" pra quem cobra (lista de clientes, inadimplência,
+  // detalhe do empréstimo). O histórico completo — quem mudou, o quê, de
+  // qual valor pra qual e o motivo — fica em logs_auditoria (UPDATE_CLIENTE).
+  // Não usa updatedAt porque ele muda com qualquer coisa (ex: recálculo da
+  // classificação automática), não só com edição de cadastro.
+  dadosAlteradosEm DateTime?
 
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

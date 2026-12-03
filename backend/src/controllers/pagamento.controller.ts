@@ -6,6 +6,8 @@ import { registrarLog } from '../services/auditoria.service';
 import { mensagemPagamentoRegistrado, criarNotificacao } from '../services/notificacao.service';
 import { recalcularClassificacaoCliente } from '../services/classificacaoCliente.service';
 import { dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
+import { calcularEncargosParcela, round2 } from '../services/calculo.service';
+import { sincronizarStatusEmprestimos } from '../services/statusEmprestimo.service';
 
 const pagamentoSchema = z.object({
   parcelaId: z.string(),
@@ -57,12 +59,50 @@ export async function registrarPagamento(req: Request, res: Response) {
     throw new AppError('Não é possível registrar pagamento em um empréstimo cancelado.', 400);
   }
 
+  // Encargos em dia: o job de vencimentos só recalcula juros/multa a cada
+  // 15 min, então logo depois do horário-limite (ou da meia-noite) a parcela
+  // ainda pode estar gravada com o valor "sem juros". Sem este passo, um
+  // pagamento registrado nessa janela era aceito pelo valor original e a
+  // parcela virava PAGO, perdendo os juros de vez (o job ignora parcela PAGO).
+  // Aqui aplicamos o mesmo cálculo do job, só para SUBIR o valor
+  // desatualizado — nunca reduz o que já foi gravado.
+  let valorAtualizadoVigente = Number(parcelaExistente.valorAtualizado);
+  if (['ATIVO', 'ATRASADO'].includes(parcelaExistente.emprestimo.status)) {
+    const encargos = calcularEncargosParcela({
+      dataVencimento: parcelaExistente.dataVencimento,
+      horaLimite: parcelaExistente.horaLimite,
+      valorPrevisto: Number(parcelaExistente.valorPrevisto),
+      valorPago: Number(parcelaExistente.valorPago),
+      condicoes: {
+        multaAtrasoPercentual: Number(parcelaExistente.emprestimo.multaAtrasoPercentual),
+        jurosAtrasoDiaPercentual: Number(parcelaExistente.emprestimo.jurosAtrasoDiaPercentual),
+        multaHoraAtrasoTipo: parcelaExistente.emprestimo.multaHoraAtrasoTipo,
+        multaHoraAtrasoValor: Number(parcelaExistente.emprestimo.multaHoraAtrasoValor),
+        multaHoraAtrasoLimiteVezes: parcelaExistente.emprestimo.multaHoraAtrasoLimiteVezes,
+      },
+    });
+
+    if (encargos.valorAtualizado > valorAtualizadoVigente) {
+      await prisma.parcela.updateMany({
+        where: { id: parcelaExistente.id, status: { in: ['PENDENTE', 'PARCIAL', 'ATRASADO'] } },
+        data: {
+          horasAtraso: encargos.horasAtraso,
+          diasAtraso: encargos.diasAtraso,
+          jurosAtraso: encargos.jurosAtraso,
+          valorAtualizado: encargos.valorAtualizado,
+          ...(encargos.diasAtraso > 0 ? { status: 'ATRASADO' as const } : {}),
+        },
+      });
+      valorAtualizadoVigente = encargos.valorAtualizado;
+    }
+  }
+
   // Trava de digitação: não deixa registrar um valor maior do que a parcela
   // realmente deve (ex: digitar 1000 por engano numa parcela de 50). Se um
   // dia existir a necessidade de pagar várias parcelas de uma vez, isso pede
   // uma tela dedicada de "pagamento em lote" — não vale abrir essa brecha
   // aqui só pra evitar essa validação.
-  const saldoDevedorAtual = Number(parcelaExistente.valorAtualizado) - Number(parcelaExistente.valorPago);
+  const saldoDevedorAtual = round2(valorAtualizadoVigente - Number(parcelaExistente.valorPago));
   if (dados.valorPago > saldoDevedorAtual) {
     throw new AppError(
       `Valor maior que o saldo devedor da parcela (${saldoDevedorAtual.toLocaleString('pt-BR', {
@@ -82,10 +122,15 @@ export async function registrarPagamento(req: Request, res: Response) {
       data: { valorPago: { increment: dados.valorPago } },
     });
 
-    const novoStatus: 'PAGO' | 'PARCIAL' =
+    // Pagamento parcial de parcela já em atraso (1º dia+) continua ATRASADO:
+    // é o status que inadimplência/dashboard/relatório da carteira usam para
+    // cobrar o restante — como PARCIAL, o cliente sumia da cobrança.
+    const novoStatus: 'PAGO' | 'PARCIAL' | 'ATRASADO' =
       Number(parcelaComNovoValor.valorPago) >= Number(parcelaComNovoValor.valorAtualizado)
         ? 'PAGO'
-        : 'PARCIAL';
+        : parcelaComNovoValor.diasAtraso > 0
+          ? 'ATRASADO'
+          : 'PARCIAL';
 
     const parcelaFinal = await tx.parcela.update({
       where: { id: dados.parcelaId },
@@ -147,6 +192,10 @@ export async function registrarPagamento(req: Request, res: Response) {
         where: { id: parcelaExistente.emprestimoId },
         data: { status: 'QUITADO' },
       });
+    } else {
+      // Pagou o atraso: empréstimo volta a ATIVO na hora (ou vira ATRASADO,
+      // se esta parcela entrou em atraso agora), sem esperar o job.
+      await sincronizarStatusEmprestimos(tx, [parcelaExistente.emprestimoId]);
     }
 
     return { parcela: parcelaFinal, pagamentoId: pagamento.id };

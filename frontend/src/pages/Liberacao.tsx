@@ -34,6 +34,11 @@ export default function Liberacao() {
         subtitle="Empréstimos pendentes — aguardando o anexo do comprovante de pagamento pra serem ativados"
       />
 
+      <p className="text-sm text-gray-500 dark:text-gray-400">
+        Se a liberação acontecer depois do 1º vencimento, as datas das parcelas são adiadas automaticamente pelos
+        dias de atraso, pra o cliente não começar com parcela vencida.
+      </p>
+
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 shadow-sm">
           <p className="text-xs text-gray-500 dark:text-gray-400">Pendentes de liberação</p>

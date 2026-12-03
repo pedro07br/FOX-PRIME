@@ -22,7 +22,16 @@ const NOME_AMIGAVEL_CAMPO: Record<string, string> = {
 function tratarErroPrisma(err: Prisma.PrismaClientKnownRequestError) {
   switch (err.code) {
     case 'P2002': {
-      const colunas = (err.meta?.target as string[] | undefined) || [];
+      // No MySQL o Prisma manda `target` como o NOME DO ÍNDICE (string, ex:
+      // "clientes_cpfHash_key"), não como lista de colunas — antes isso
+      // derrubava o próprio tratador de erro (colunas.map is not a function)
+      // e quem cadastrava/editava um CPF repetido recebia "Erro interno".
+      const alvo = err.meta?.target;
+      const colunas = Array.isArray(alvo)
+        ? (alvo as string[])
+        : typeof alvo === 'string'
+          ? Object.keys(NOME_AMIGAVEL_CAMPO).filter((c) => alvo.includes(`_${c}_`)).slice(0, 1)
+          : [];
       const campos = colunas.map((c) => NOME_AMIGAVEL_CAMPO[c] || c).join(', ') || 'campo único';
       return { status: 409, mensagem: `Já existe um registro com o mesmo valor em: ${campos}.` };
     }

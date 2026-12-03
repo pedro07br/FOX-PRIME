@@ -16,6 +16,9 @@ router.use(autenticar);
 // anexar documento) fica restrita a ADMIN/OPERADOR.
 router.get('/', asyncHandler(clienteController.listarClientes));
 router.get('/:id', asyncHandler(clienteController.obterCliente));
+// Histórico de alterações do cadastro — leitura pra qualquer papel que
+// enxergue o cliente (quem cobra precisa saber que o endereço mudou).
+router.get('/:id/alteracoes', asyncHandler(clienteController.listarAlteracoesCliente));
 router.post('/', permitir('ADMIN', 'OPERADOR'), asyncHandler(clienteController.criarCliente));
 router.put('/:id', permitir('ADMIN', 'OPERADOR'), asyncHandler(clienteController.atualizarCliente));
 router.patch(

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { formatData, formatMoeda } from '../lib/format';
 import { PageHeader } from '../components/PageHeader';
+import { CadastroAlteradoBadge } from '../components/CadastroAlteradoBadge';
 import type { Parcela } from '../types';
 
 export default function Inadimplencia() {
@@ -43,7 +44,7 @@ export default function Inadimplencia() {
               <th className="px-4 py-3">Parcela</th>
               <th className="px-4 py-3">Vencimento</th>
               <th className="px-4 py-3">Dias em atraso</th>
-              <th className="px-4 py-3">Valor atualizado</th>
+              <th className="px-4 py-3">Saldo devedor</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
@@ -71,6 +72,7 @@ export default function Inadimplencia() {
                     >
                       {parcela.emprestimo?.cliente?.nomeCompleto}
                     </Link>
+                    <CadastroAlteradoBadge data={parcela.emprestimo?.cliente?.dadosAlteradosEm} />
                   </td>
                   <td className="px-4 py-3">
                     <Link to={`/emprestimos/${parcela.emprestimoId}`} className="text-brand-600 dark:text-brand-200 hover:underline">
@@ -80,7 +82,7 @@ export default function Inadimplencia() {
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{parcela.numero}</td>
                   <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{formatData(parcela.dataVencimento)}</td>
                   <td className="px-4 py-3 font-medium text-red-600 dark:text-red-400">{parcela.diasAtraso} dia(s)</td>
-                  <td className="px-4 py-3 text-gray-900 dark:text-gray-100">{formatMoeda(parcela.valorAtualizado)}</td>
+                  <td className="px-4 py-3 text-gray-900 dark:text-gray-100">{formatMoeda(Number(parcela.valorAtualizado) - Number(parcela.valorPago))}</td>
                 </tr>
               ))
             )}

@@ -45,6 +45,11 @@ export interface Cliente {
   profissao?: string | null;
   renda?: string | number | null;
   observacoes?: string | null;
+  // Modelo, cor e placa do veículo atual (texto livre).
+  veiculo?: string | null;
+  // Última edição do cadastro depois de criado (endereço, telefone,
+  // veículo...). Usado pra avisar quem cobra que algo mudou.
+  dadosAlteradosEm?: string | null;
   classificacao?: ClassificacaoCliente;
   classificacaoAutomatica?: ClassificacaoCliente;
   classificacaoManual?: ClassificacaoCliente | null;
@@ -62,6 +67,17 @@ export interface Cliente {
     parcelasPendentes: number;
     parcelasAtrasadas: number;
   };
+}
+
+/** Uma edição do cadastro do cliente (GET /clientes/:id/alteracoes). */
+export interface ClienteAlteracao {
+  id: string;
+  data: string;
+  usuario?: { id: string; nome: string } | null;
+  camposAlterados: string[];
+  motivo?: string | null;
+  // Nulo em registros antigos, de antes do histórico guardar os valores.
+  alteracoes: { campo: string; antes: string | null; depois: string | null }[] | null;
 }
 
 export type TipoDocumento =

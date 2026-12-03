@@ -78,19 +78,24 @@ export interface ParcelaGerada {
   valorAtualizado: number;
 }
 
+// As funções de cronograma abaixo trabalham com o dia de CALENDÁRIO da data
+// (componentes UTC — ver o bloco "Datas de vencimento e fuso horário" mais
+// abaixo). Com getDay/setDate locais, num servidor em BRT a data
+// "2026-12-07" (00:00 UTC) era lida como domingo 06/12 21:00 e o contrato
+// DIARIO pulava a SEGUNDA em vez do domingo.
 function adicionarMeses(data: Date, meses: number): Date {
   const resultado = new Date(data);
-  const diaOriginal = resultado.getDate();
-  resultado.setMonth(resultado.getMonth() + meses);
+  const diaOriginal = resultado.getUTCDate();
+  resultado.setUTCMonth(resultado.getUTCMonth() + meses);
   // Corrige overflow (ex: 31/jan + 1 mes viraria 3/mar em vez de 28/fev)
-  if (resultado.getDate() !== diaOriginal) {
-    resultado.setDate(0);
+  if (resultado.getUTCDate() !== diaOriginal) {
+    resultado.setUTCDate(0);
   }
   return resultado;
 }
 
 export function ehDomingo(data: Date): boolean {
-  return data.getDay() === 0;
+  return data.getUTCDay() === 0;
 }
 
 /**
@@ -101,7 +106,7 @@ export function ehDomingo(data: Date): boolean {
 export function proximoDiaUtilDiario(data: Date): Date {
   const resultado = new Date(data);
   if (ehDomingo(resultado)) {
-    resultado.setDate(resultado.getDate() + 1);
+    resultado.setUTCDate(resultado.getUTCDate() + 1);
   }
   return resultado;
 }
@@ -117,7 +122,7 @@ export function adicionarDiasUteis(dataBase: Date, quantidade: number): Date {
   const resultado = new Date(dataBase);
   let restante = quantidade;
   while (restante > 0) {
-    resultado.setDate(resultado.getDate() + 1);
+    resultado.setUTCDate(resultado.getUTCDate() + 1);
     if (!ehDomingo(resultado)) {
       restante -= 1;
     }
@@ -227,42 +232,181 @@ export function calcularJurosAtraso(params: {
   return { multa, jurosMora, jurosTotal, valorAtualizado };
 }
 
-/**
- * Horas completas em atraso NO PRÓPRIO DIA do vencimento: conta a partir do
- * horário-limite até o momento atual, com teto em meia-noite (00:00 do dia
- * seguinte) — depois disso, quem passa a contar é calcularDiasAtraso, então
- * o valor aqui fica "congelado" no máximo de horas daquele dia (ex:
- * horário-limite 19:00 → no máximo 5 horas, já que 19h-24h = 5h).
- */
-export function calcularHorasAtraso(dataVencimento: Date, horaLimite: string, agora: Date = new Date()): number {
-  const [h, m] = horaLimite.split(':').map(Number);
-  const limite = new Date(dataVencimento);
-  limite.setHours(h ?? 18, m ?? 0, 0, 0);
+// ---------------------------------------------------------------------------
+// Datas de vencimento e fuso horário
+//
+// `dataVencimento` é uma data SEM hora: chega do <input type="date"> do
+// frontend como "AAAA-MM-DD" e o `z.coerce.date()` transforma isso em
+// meia-noite UTC (ex: "2026-12-02" -> 2026-12-02T00:00:00.000Z). Já o
+// horário-limite ("18:00") e a "meia-noite" que separa a multa por hora do
+// juros por dia são horários de BRASÍLIA, onde a empresa opera.
+//
+// Antes, essas contas usavam `setHours()`, que trabalha no fuso do SERVIDOR:
+// - servidor em UTC (Docker): o limite das 18:00 virava 15:00 de Brasília e a
+//   "meia-noite" virava 21:00 — e, como a tela mostra o vencimento com um dia
+//   a menos (02/12 aparece como 01/12 em BRT), na prática o operador via a
+//   parcela "vencida ontem" o dia inteiro sem juros nenhum;
+// - servidor em BRT (Windows): o vencimento caía às 21:00 do dia ANTERIOR, e
+//   o juros por dia já começava no próprio dia do vencimento.
+// Agora o dia de calendário é lido dos componentes UTC da data e o horário é
+// sempre interpretado em FUSO_HORARIO_NEGOCIO, independente do TZ do servidor.
+// ---------------------------------------------------------------------------
 
-  if (agora <= limite) return 0;
+export const FUSO_HORARIO_NEGOCIO = process.env.FUSO_HORARIO || 'America/Sao_Paulo';
 
-  const meiaNoite = new Date(dataVencimento);
-  meiaNoite.setHours(24, 0, 0, 0); // 00:00 do dia seguinte ao vencimento
+const MS_HORA = 1000 * 60 * 60;
+const MS_DIA = MS_HORA * 24;
 
-  const fimJanela = agora < meiaNoite ? agora : meiaNoite;
-  const diffMs = fimJanela.getTime() - limite.getTime();
-  return Math.floor(diffMs / (1000 * 60 * 60));
+/** Diferença (em ms) entre o relógio de `fuso` e UTC naquele instante. Ex: BRT = -3h. */
+function deslocamentoFusoMs(instante: Date, fuso: string): number {
+  const partes = new Intl.DateTimeFormat('en-US', {
+    timeZone: fuso,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(instante);
+  const valor = (tipo: string) => Number(partes.find((p) => p.type === tipo)?.value);
+  const comoUtc = Date.UTC(valor('year'), valor('month') - 1, valor('day'), valor('hour'), valor('minute'), valor('second'));
+  return comoUtc - Math.floor(instante.getTime() / 1000) * 1000;
+}
+
+/** Instante real correspondente a "dia D às HH:mm" no relógio de `fuso`. */
+function instanteNoFuso(ano: number, mes: number, dia: number, hora: number, minuto: number, fuso: string): Date {
+  const comoUtc = Date.UTC(ano, mes, dia, hora, minuto, 0, 0);
+  let instante = comoUtc - deslocamentoFusoMs(new Date(comoUtc), fuso);
+  // Segunda passada cobre o caso raro de o palpite cair do outro lado de uma
+  // troca de horário de verão (o Brasil não tem desde 2019, mas o fuso é configurável).
+  const ajuste = deslocamentoFusoMs(new Date(instante), fuso);
+  instante = comoUtc - ajuste;
+  return new Date(instante);
+}
+
+function parseHoraLimite(horaLimite: string): { hora: number; minuto: number } {
+  const casou = /^(\d{1,2}):(\d{2})$/.exec((horaLimite || '').trim());
+  if (!casou) return { hora: 18, minuto: 0 };
+  return { hora: Number(casou[1]), minuto: Number(casou[2]) };
 }
 
 /**
- * Dias completos de atraso a partir de MEIA-NOITE do dia do vencimento (não
- * mais a partir do horário-limite): as horas entre o horário-limite e meia-
- * noite são cobradas à parte, por calcularEncargoHora — só depois de meia-
- * noite a parcela entra de fato no regime "por dia de atraso".
+ * Momento exato (instante) em que a parcela passa a estar em atraso: o dia de
+ * calendário de `dataVencimento` às `horaLimite`, no fuso de negócio.
  */
-export function calcularDiasAtraso(dataVencimento: Date, agora: Date = new Date()): number {
-  const meiaNoite = new Date(dataVencimento);
-  meiaNoite.setHours(24, 0, 0, 0); // 00:00 do dia seguinte ao vencimento
+export function momentoLimiteParcela(
+  dataVencimento: Date,
+  horaLimite: string,
+  fuso: string = FUSO_HORARIO_NEGOCIO,
+): Date {
+  const { hora, minuto } = parseHoraLimite(horaLimite);
+  return instanteNoFuso(
+    dataVencimento.getUTCFullYear(),
+    dataVencimento.getUTCMonth(),
+    dataVencimento.getUTCDate(),
+    hora,
+    minuto,
+    fuso,
+  );
+}
 
-  if (agora < meiaNoite) return 0;
+/** 00:00 (no fuso de negócio) do dia SEGUINTE ao vencimento — início do 1º dia de atraso. */
+export function meiaNoiteAposVencimento(dataVencimento: Date, fuso: string = FUSO_HORARIO_NEGOCIO): Date {
+  return instanteNoFuso(
+    dataVencimento.getUTCFullYear(),
+    dataVencimento.getUTCMonth(),
+    dataVencimento.getUTCDate() + 1,
+    0,
+    0,
+    fuso,
+  );
+}
 
-  const diffMs = agora.getTime() - meiaNoite.getTime();
-  return Math.floor(diffMs / (1000 * 60 * 60 * 24)) + 1;
+/**
+ * 00:00 (no fuso de negócio) do dia de calendário de uma data sem hora
+ * (meia-noite UTC, como chega de um <input type="date">). Usado em filtros
+ * por período de campos COM hora (ex: dataPagamento), onde "dia 02/12" tem
+ * que ir de 02/12 00:00 até 23:59:59 de Brasília — e não de 01/12 21:00 até
+ * 02/12 21:00, que é o que a meia-noite UTC significa.
+ */
+export function inicioDoDiaNegocio(dataSemHora: Date, fuso: string = FUSO_HORARIO_NEGOCIO): Date {
+  return instanteNoFuso(
+    dataSemHora.getUTCFullYear(),
+    dataSemHora.getUTCMonth(),
+    dataSemHora.getUTCDate(),
+    0,
+    0,
+    fuso,
+  );
+}
+
+/** true assim que o horário-limite do dia do vencimento passou (mesmo antes de completar 1 hora). */
+export function passouHorarioLimite(
+  dataVencimento: Date,
+  horaLimite: string,
+  agora: Date = new Date(),
+  fuso: string = FUSO_HORARIO_NEGOCIO,
+): boolean {
+  return agora.getTime() > momentoLimiteParcela(dataVencimento, horaLimite, fuso).getTime();
+}
+
+/**
+ * Faixa de `dataVencimento` que corresponde a "hoje" no fuso de negócio, para
+ * filtros do tipo "vence hoje" / "vence nos próximos N dias". Como o
+ * vencimento é gravado como meia-noite UTC do dia de calendário, o filtro
+ * também precisa ser em meia-noite UTC — `setHours(0,0,0,0)` local deixava de
+ * fora as parcelas de hoje num servidor em BRT (e, num servidor em UTC, das
+ * 21:00 em diante "hoje" já virava amanhã).
+ */
+export function intervaloVencimentoHoje(
+  agora: Date = new Date(),
+  diasAFrente = 0,
+  fuso: string = FUSO_HORARIO_NEGOCIO,
+): { inicio: Date; fim: Date } {
+  const local = new Date(agora.getTime() + deslocamentoFusoMs(agora, fuso));
+  const inicio = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()));
+  const fim = new Date(inicio.getTime() + (diasAFrente + 1) * MS_DIA - 1);
+  return { inicio, fim };
+}
+
+/**
+ * Horas completas em atraso NO PRÓPRIO DIA do vencimento: conta a partir do
+ * horário-limite até o momento atual, com teto em meia-noite (00:00 do dia
+ * seguinte, horário de Brasília) — depois disso, quem passa a contar é
+ * calcularDiasAtraso, então o valor aqui fica "congelado" no máximo de horas
+ * daquele dia (ex: horário-limite 19:00 → no máximo 5 horas, já que 19h-24h = 5h).
+ */
+export function calcularHorasAtraso(
+  dataVencimento: Date,
+  horaLimite: string,
+  agora: Date = new Date(),
+  fuso: string = FUSO_HORARIO_NEGOCIO,
+): number {
+  const limite = momentoLimiteParcela(dataVencimento, horaLimite, fuso);
+  if (agora.getTime() <= limite.getTime()) return 0;
+
+  const meiaNoite = meiaNoiteAposVencimento(dataVencimento, fuso);
+  const fimJanela = Math.min(agora.getTime(), meiaNoite.getTime());
+  return Math.max(0, Math.floor((fimJanela - limite.getTime()) / MS_HORA));
+}
+
+/**
+ * Dias de atraso a partir de MEIA-NOITE (horário de Brasília) do dia do
+ * vencimento (não mais a partir do horário-limite): as horas entre o
+ * horário-limite e meia-noite são cobradas à parte, por calcularEncargoHora —
+ * só depois de meia-noite a parcela entra de fato no regime "por dia de
+ * atraso". 00:00 do dia seguinte já conta como 1º dia.
+ */
+export function calcularDiasAtraso(
+  dataVencimento: Date,
+  agora: Date = new Date(),
+  fuso: string = FUSO_HORARIO_NEGOCIO,
+): number {
+  const meiaNoite = meiaNoiteAposVencimento(dataVencimento, fuso);
+  if (agora.getTime() < meiaNoite.getTime()) return 0;
+
+  return Math.floor((agora.getTime() - meiaNoite.getTime()) / MS_DIA) + 1;
 }
 
 export interface ResultadoEncargoHora {
@@ -295,4 +439,59 @@ export function calcularEncargoHora(params: {
   const encargoHora = tipo === 'FIXO' ? round2(valor * vezes) : round2(saldoDevedor * (valor / 100) * vezes);
 
   return { vezes, encargoHora };
+}
+
+export interface CondicoesAtraso {
+  multaAtrasoPercentual: number;
+  jurosAtrasoDiaPercentual: number;
+  multaHoraAtrasoTipo: TipoMultaHora;
+  multaHoraAtrasoValor: number;
+  multaHoraAtrasoLimiteVezes: number;
+}
+
+export interface ResultadoEncargosParcela {
+  horasAtraso: number;
+  diasAtraso: number;
+  jurosAtraso: number;
+  valorAtualizado: number;
+}
+
+/**
+ * Junta as duas camadas (multa por hora do mesmo dia + multa/juros por dia)
+ * exatamente como o job de vencimentos faz, para uma parcela num instante
+ * `agora`. Usado no registro de pagamento para não aceitar o valor "sem
+ * juros" quando o job (que roda a cada 15 min) ainda não atualizou a parcela.
+ */
+export function calcularEncargosParcela(params: {
+  dataVencimento: Date;
+  horaLimite: string;
+  valorPrevisto: number;
+  valorPago: number;
+  condicoes: CondicoesAtraso;
+  agora?: Date;
+}): ResultadoEncargosParcela {
+  const { dataVencimento, horaLimite, valorPrevisto, valorPago, condicoes, agora = new Date() } = params;
+
+  const horasAtraso = calcularHorasAtraso(dataVencimento, horaLimite, agora);
+  const diasAtraso = calcularDiasAtraso(dataVencimento, agora);
+  const saldoDevedor = valorPrevisto - valorPago;
+
+  const { encargoHora } = calcularEncargoHora({
+    saldoDevedor,
+    horasAtraso,
+    tipo: condicoes.multaHoraAtrasoTipo,
+    valor: condicoes.multaHoraAtrasoValor,
+    limiteVezes: condicoes.multaHoraAtrasoLimiteVezes,
+  });
+
+  const { jurosTotal: jurosDia } = calcularJurosAtraso({
+    valorOriginal: valorPrevisto,
+    saldoDevedor,
+    diasAtraso,
+    multaAtrasoPercentual: condicoes.multaAtrasoPercentual,
+    jurosAtrasoDiaPercentual: condicoes.jurosAtrasoDiaPercentual,
+  });
+
+  const jurosAtraso = round2(encargoHora + jurosDia);
+  return { horasAtraso, diasAtraso, jurosAtraso, valorAtualizado: round2(valorPrevisto + jurosAtraso) };
 }

@@ -6,14 +6,17 @@ import {
   calcularEncargoHora,
   calcularHorasAtraso,
   calcularJurosAtraso,
+  intervaloVencimentoHoje,
+  passouHorarioLimite,
   round2,
 } from '../services/calculo.service';
 import {
   criarNotificacao,
-  mensagemPagamentoNaoRegistrado,
   mensagemVencimentoProximo,
+  notificarPagamentoNaoRegistrado,
 } from '../services/notificacao.service';
 import { recalcularClassificacaoClientes } from '../services/classificacaoCliente.service';
+import { sincronizarStatusEmprestimos } from '../services/statusEmprestimo.service';
 
 /**
  * Job de verificacao automatica de vencimentos (Controle de Pagamentos e Alertas).
@@ -27,23 +30,27 @@ import { recalcularClassificacaoClientes } from '../services/classificacaoClient
  *       camada configurada).
  *    b) A partir de meia-noite (1º dia de atraso "de verdade"), marca como
  *       ATRASADO, soma multa fixa + juros de mora por dia (por cima do que
- *       já tiver acumulado na camada de hora) e dispara a notificação
- *       "Pagamento não registrado" (uma unica vez por parcela).
+ *       já tiver acumulado na camada de hora).
+ *    c) Assim que passa o horário-limite (sem esperar a meia-noite), dispara
+ *       a notificação "Pagamento não registrado" (uma unica vez por parcela).
  * 2. Para parcelas PENDENTE que vencem hoje, dispara um lembrete de
  *    "vencimento proximo" (uma unica vez por parcela).
  *
  * O job NUNCA presume que o cliente esta inadimplente: ele so alerta o
  * responsavel para conferir se o pagamento foi feito e ainda nao registrado.
  */
-export async function verificarVencimentos(): Promise<{ atrasadas: number; lembretesHoje: number }> {
-  const agora = new Date();
-  const inicioHoje = new Date(agora);
-  inicioHoje.setHours(0, 0, 0, 0);
-  const fimHoje = new Date(agora);
-  fimHoje.setHours(23, 59, 59, 999);
+export async function verificarVencimentos(
+  agora: Date = new Date(),
+): Promise<{ atrasadas: number; lembretesHoje: number; alertasAtraso: number }> {
+  // "Hoje" no fuso de negócio (Brasília), na mesma convenção em que o
+  // vencimento é gravado (meia-noite UTC do dia de calendário). Com
+  // setHours local, as parcelas de hoje ficavam fora do lembrete num
+  // servidor em BRT.
+  const { inicio: inicioHoje, fim: fimHoje } = intervaloVencimentoHoje(agora);
 
   let contadorAtrasadas = 0;
   let contadorLembretes = 0;
+  let contadorAlertasAtraso = 0;
   const clientesParaReclassificar = new Set<string>();
 
   // 1) Parcelas que passaram do horario limite e ainda nao foram pagas
@@ -68,7 +75,10 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
     const horasAtraso = calcularHorasAtraso(parcela.dataVencimento, parcela.horaLimite, agora);
     const diasAtraso = calcularDiasAtraso(parcela.dataVencimento, agora);
 
-    if (diasAtraso <= 0 && horasAtraso <= 0) continue; // ainda dentro do prazo
+    // Ainda dentro do prazo. (Não dá pra usar só horasAtraso/diasAtraso
+    // aqui: horasAtraso é em horas COMPLETAS, então entre 18:00 e 18:59 de
+    // um limite às 18:00 os dois valem 0 e a parcela era pulada.)
+    if (diasAtraso <= 0 && !passouHorarioLimite(parcela.dataVencimento, parcela.horaLimite, agora)) continue;
 
     const valorOriginal = Number(parcela.valorPrevisto);
     const saldoDevedor = valorOriginal - Number(parcela.valorPago);
@@ -96,15 +106,24 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
           })
         : { jurosTotal: 0 };
 
-    const jurosTotal = round2(encargoHora + jurosTotalDia);
+    // Encargos já lançados nunca diminuem. O cálculo usa o saldo devedor
+    // ATUAL (valorPrevisto - valorPago); sem esse piso, um pagamento parcial
+    // apagava retroativamente parte dos juros já cobrados — e, se o cliente
+    // pagasse parte dos juros (valorPago > valorPrevisto), o saldo ficava
+    // negativo, os juros voltavam a zero e a parcela ficava PARCIAL com
+    // valorAtualizado < valorPago: todo pagamento novo era recusado e o
+    // empréstimo nunca quitava.
+    const jurosTotal = Math.max(round2(encargoHora + jurosTotalDia), Number(parcela.jurosAtraso) || 0);
     const valorAtualizado = round2(valorOriginal + jurosTotal);
 
     // Só vira ATRASADO a partir do 1º dia de atraso (depois de meia-noite).
     // Nas horas entre o horário-limite e meia-noite do próprio dia do
     // vencimento, a parcela continua PENDENTE (ou PARCIAL) — só acumulando a
-    // multa por hora, sem entrar no "modo cobrança" de fato ainda.
-    const novoStatus: typeof parcela.status =
-      diasAtraso > 0 ? (parcela.status === 'PARCIAL' ? 'PARCIAL' : 'ATRASADO') : parcela.status;
+    // multa por hora, sem entrar no "modo cobrança" de fato ainda. Parcela
+    // com pagamento parcial também vira ATRASADO: inadimplência, dashboard e
+    // relatório da carteira filtram por ATRASADO, e como PARCIAL ela sumia da
+    // cobrança (e o cliente aparecia como "em dia").
+    const novoStatus: typeof parcela.status = diasAtraso > 0 ? 'ATRASADO' : parcela.status;
 
     // updateMany com guarda de status (em vez de update por id) evita que o
     // job sobrescreva uma parcela que acabou de ser paga por um operador
@@ -123,27 +142,20 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
 
     if (count === 0) continue; // pagamento chegou entre a leitura e a escrita — nada a fazer
 
+    // Alerta "Pagamento não registrado": sai assim que o horário-limite
+    // passa (inclusive na janela de horas antes da meia-noite), não só a
+    // partir do 1º dia de atraso. Antes ficava dentro do `if (diasAtraso > 0)`
+    // abaixo, então ninguém era avisado no dia em que o prazo estourava.
+    if (!parcela.notificacaoAtrasoEnviada && (await notificarPagamentoNaoRegistrado(parcela))) {
+      contadorAlertasAtraso++;
+    }
+
     // A partir daqui, só o que já virou ATRASADO de fato (1º dia+) entra na
     // contagem/reclassificação/notificação — a janela de horas do mesmo dia
     // é só acúmulo de valor, ainda não é "cobrança" pra esses efeitos.
     if (diasAtraso > 0) {
       contadorAtrasadas++;
       clientesParaReclassificar.add(parcela.emprestimo.clienteId);
-
-      if (!parcela.notificacaoAtrasoEnviada) {
-        await criarNotificacao({
-          tipo: 'PAGAMENTO_NAO_REGISTRADO',
-          clienteId: parcela.emprestimo.clienteId,
-          emprestimoId: parcela.emprestimoId,
-          parcelaId: parcela.id,
-          mensagem: mensagemPagamentoNaoRegistrado(parcela.emprestimo.cliente.nomeCompleto, parcela.horaLimite),
-        });
-
-        await prisma.parcela.update({
-          where: { id: parcela.id },
-          data: { notificacaoAtrasoEnviada: true },
-        });
-      }
     }
   }
 
@@ -180,33 +192,41 @@ export async function verificarVencimentos(): Promise<{ atrasadas: number; lembr
     await recalcularClassificacaoClientes(clientesParaReclassificar);
   }
 
-  return { atrasadas: contadorAtrasadas, lembretesHoje: contadorLembretes };
+  // 3) Empréstimo acompanha as parcelas: ATIVO <-> ATRASADO.
+  await sincronizarStatusEmprestimos();
+
+  return { atrasadas: contadorAtrasadas, lembretesHoje: contadorLembretes, alertasAtraso: contadorAlertasAtraso };
+}
+
+async function executarVerificacao(origem: string) {
+  try {
+    const resultado = await verificarVencimentos();
+    if (resultado.atrasadas || resultado.lembretesHoje || resultado.alertasAtraso) {
+      console.log(
+        `[JOB VENCIMENTOS] (${origem}) ${resultado.atrasadas} parcela(s) atrasada(s) atualizada(s), ` +
+          `${resultado.alertasAtraso} alerta(s) de pagamento não registrado, ` +
+          `${resultado.lembretesHoje} lembrete(s) de vencimento hoje enviado(s).`,
+      );
+    }
+  } catch (err) {
+    console.error('[JOB VENCIMENTOS] Falha na execução:', err);
+  }
 }
 
 export function iniciarJobVerificacaoVencimentos() {
   const expressao = env.VENCIMENTO_CRON;
 
-  cron.schedule(
-    expressao,
-    async () => {
-      try {
-        const resultado = await verificarVencimentos();
-        if (resultado.atrasadas || resultado.lembretesHoje) {
-          console.log(
-            `[JOB VENCIMENTOS] ${resultado.atrasadas} parcela(s) atrasada(s) atualizada(s), ${resultado.lembretesHoje} lembrete(s) de vencimento hoje enviado(s).`,
-          );
-        }
-      } catch (err) {
-        console.error('[JOB VENCIMENTOS] Falha na execução:', err);
-      }
-    },
-    {
-      name: 'verificacao-vencimentos',
-      // Evita que duas execuções se sobreponham caso uma verificação demore
-      // mais que o intervalo do cron (ex: banco lento, muitas parcelas).
-      noOverlap: true,
-    },
-  );
+  cron.schedule(expressao, () => executarVerificacao('agendada'), {
+    name: 'verificacao-vencimentos',
+    // Evita que duas execuções se sobreponham caso uma verificação demore
+    // mais que o intervalo do cron (ex: banco lento, muitas parcelas).
+    noOverlap: true,
+  });
 
   console.log(`[JOB VENCIMENTOS] Agendado com expressão cron "${expressao}".`);
+
+  // Roda uma vez logo ao subir o servidor: sem isso, depois de um restart
+  // (ou de ligar o PC de manhã, no ambiente local) os atrasos da noite só
+  // eram processados — e notificados — na próxima janela do cron.
+  void executarVerificacao('inicialização');
 }

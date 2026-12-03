@@ -14,33 +14,60 @@ import {
   recalcularClassificacaoClientes,
   type ClassificacaoCliente,
 } from '../services/classificacaoCliente.service';
-import { apenasDigitos } from '../utils/crypto';
+import { detectarAlteracoes, type AlteracaoCampo } from '../services/clienteAlteracao.service';
+import { apenasDigitos, criptografar, descriptografar } from '../utils/crypto';
 import { validarCPF } from '../utils/validators';
 import { carteiraParaNovoCliente, dentroDaCarteira, escopoCarteiraCliente } from '../utils/escopoCarteira';
 
-const clienteSchema = z.object({
-  nomeCompleto: z.string().min(3),
+/**
+ * Campos opcionais aceitam vazio ("") ou null pra "apagar" o valor — o
+ * formulário de edição manda "" quando a pessoa limpa um campo. Sem esse
+ * pré-processamento, `z.coerce.date()`/`z.coerce.number()` transformavam
+ * null em 01/01/1970 e 0, e "" em data inválida.
+ */
+function vazioParaNull(valor: unknown) {
+  if (valor === null) return null;
+  if (typeof valor === 'string' && valor.trim() === '') return null;
+  return valor;
+}
+
+const textoOpcional = z.preprocess(vazioParaNull, z.string().trim().max(500).nullable().optional());
+
+const camposCliente = {
+  nomeCompleto: z.string().trim().min(3),
   cpf: z.string().refine(validarCPF, { message: 'CPF inválido.' }),
-  rg: z.string().optional(),
-  dataNascimento: z.coerce.date().optional(),
-  telefone: z.string().optional(),
-  whatsapp: z.string().optional(),
-  email: z.string().email().optional().or(z.literal('')),
-  cep: z.string().optional(),
-  endereco: z.string().optional(),
-  numero: z.string().optional(),
-  complemento: z.string().optional(),
-  bairro: z.string().optional(),
-  cidade: z.string().optional(),
-  estado: z.string().optional(),
-  profissao: z.string().optional(),
-  renda: z.coerce.number().optional(),
-  observacoes: z.string().optional(),
+  rg: textoOpcional,
+  dataNascimento: z.preprocess(vazioParaNull, z.coerce.date().nullable().optional()),
+  telefone: textoOpcional,
+  whatsapp: textoOpcional,
+  email: z.preprocess(vazioParaNull, z.string().trim().email().nullable().optional()),
+  cep: textoOpcional,
+  endereco: textoOpcional,
+  numero: textoOpcional,
+  complemento: textoOpcional,
+  bairro: textoOpcional,
+  cidade: textoOpcional,
+  estado: textoOpcional,
+  profissao: textoOpcional,
+  renda: z.preprocess(vazioParaNull, z.coerce.number().nonnegative().nullable().optional()),
+  observacoes: z.preprocess(vazioParaNull, z.string().trim().max(5000).nullable().optional()),
+  // Modelo, cor e placa do veículo atual — texto livre.
+  veiculo: textoOpcional,
   // Só tem efeito de verdade pra ADMIN (ver carteiraParaNovoCliente) — um
   // OPERADOR pode até mandar esse campo, mas o servidor ignora e usa a
   // carteira dele mesmo, sempre.
   carteiraId: z.string().nullable().optional(),
-});
+};
+
+const clienteSchema = z.object(camposCliente);
+
+// Na edição tudo é opcional (atualização parcial) e vem junto um motivo
+// livre ("mudou de casa", "trocou de carro") que vai pro histórico e
+// aparece pra quem cobra.
+const atualizarClienteSchema = z
+  .object(camposCliente)
+  .partial()
+  .extend({ motivoAlteracao: z.preprocess(vazioParaNull, z.string().trim().max(500).nullable().optional()) });
 
 /**
  * Busca de clientes com campos cifrados:
@@ -184,7 +211,7 @@ export async function criarCliente(req: Request, res: Response) {
 }
 
 export async function atualizarCliente(req: Request, res: Response) {
-  const dados = clienteSchema.partial().parse(req.body);
+  const { motivoAlteracao, ...dados } = atualizarClienteSchema.parse(req.body);
 
   const clienteExistente = await prisma.cliente.findUnique({ where: { id: req.params.id } });
   if (!clienteExistente) throw new NotFoundError('Cliente');
@@ -196,23 +223,106 @@ export async function atualizarCliente(req: Request, res: Response) {
     delete dados.carteiraId;
   }
 
-  const paraSalvar = prepararClienteParaSalvar(dados);
+  // O formulário manda o cadastro inteiro; grava (e registra no histórico)
+  // só o que mudou de fato.
+  const alteracoes = detectarAlteracoes(descriptografarCliente(clienteExistente), dados);
+
+  if (alteracoes.length === 0) {
+    res.json({ ...descriptografarCliente(clienteExistente), classificacao: classificacaoEfetiva(clienteExistente) });
+    return;
+  }
+
+  const dadosAlterados = Object.fromEntries(
+    alteracoes.map(({ campo }) => [campo, dados[campo as keyof typeof dados]]),
+  );
+  const paraSalvar = prepararClienteParaSalvar(dadosAlterados);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cliente = await prisma.cliente.update({
     where: { id: req.params.id },
-    data: paraSalvar as any,
+    data: { ...(paraSalvar as any), dadosAlteradosEm: new Date() },
   });
+
+  // No histórico, carteira aparece pelo nome (o id não diz nada pra quem lê).
+  const alteracoesParaHistorico = await Promise.all(
+    alteracoes.map(async (a) => {
+      if (a.campo !== 'carteiraId') return a;
+      const nomes = await prisma.carteira.findMany({
+        where: { id: { in: [a.antes, a.depois].filter((v): v is string => !!v) } },
+        select: { id: true, nome: true },
+      });
+      const nome = (id: string | null) => (id ? (nomes.find((n) => n.id === id)?.nome ?? id) : null);
+      return { ...a, antes: nome(a.antes), depois: nome(a.depois) };
+    }),
+  );
 
   await registrarLog({
     usuarioId: req.usuario?.sub,
     acao: 'UPDATE_CLIENTE',
     entidade: 'Cliente',
     entidadeId: cliente.id,
-    detalhes: { camposAlterados: Object.keys(dados) }, // não logamos os valores em si (dados sensíveis)
+    detalhes: {
+      camposAlterados: alteracoes.map((a) => a.campo),
+      motivo: motivoAlteracao ?? null,
+      // Valores anterior/novo são dados pessoais (endereço, telefone...):
+      // vão cifrados, igual ficam na tabela de clientes.
+      valoresCifrados: criptografar(JSON.stringify(alteracoesParaHistorico)),
+    },
   });
 
   res.json({ ...descriptografarCliente(cliente), classificacao: classificacaoEfetiva(cliente) });
+}
+
+/**
+ * Histórico de alterações do cadastro (quem mudou, quando, o quê, de qual
+ * valor pra qual, e o motivo) — é o que permite a quem cobra saber que o
+ * cliente mudou de endereço/telefone/veículo. Leitura liberada pra todo
+ * papel que pode ver o cliente.
+ */
+export async function listarAlteracoesCliente(req: Request, res: Response) {
+  const cliente = await prisma.cliente.findUnique({
+    where: { id: req.params.id },
+    select: { id: true, carteiraId: true },
+  });
+  if (!cliente) throw new NotFoundError('Cliente');
+  if (!dentroDaCarteira(req, cliente.carteiraId)) throw new NotFoundError('Cliente');
+
+  const logs = await prisma.logAuditoria.findMany({
+    where: { entidade: 'Cliente', entidadeId: cliente.id, acao: 'UPDATE_CLIENTE' },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    include: { usuario: { select: { id: true, nome: true } } },
+  });
+
+  res.json(
+    logs.map((log) => {
+      const detalhes = (log.detalhes ?? {}) as {
+        camposAlterados?: string[];
+        motivo?: string | null;
+        valoresCifrados?: string | null;
+      };
+
+      // Registros antigos (antes desta tela existir) só têm a lista de
+      // campos enviados, sem valores — devolve alteracoes: null nesse caso.
+      let alteracoes: AlteracaoCampo[] | null = null;
+      if (detalhes.valoresCifrados) {
+        try {
+          alteracoes = JSON.parse(descriptografar(detalhes.valoresCifrados) ?? 'null');
+        } catch {
+          alteracoes = null;
+        }
+      }
+
+      return {
+        id: log.id,
+        data: log.createdAt,
+        usuario: log.usuario,
+        camposAlterados: detalhes.camposAlterados ?? [],
+        motivo: detalhes.motivo ?? null,
+        alteracoes,
+      };
+    }),
+  );
 }
 
 /**

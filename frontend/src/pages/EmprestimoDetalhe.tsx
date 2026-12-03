@@ -10,10 +10,12 @@ import {
   statusParcelaLabel,
   tipoContratoLabel,
   tipoDocumentoLabel,
+  agoraLocalInput,
 } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { IconAlertTriangle, IconDownload, IconUpload } from '../components/icons';
 import { useAuth } from '../context/AuthContext';
+import { CadastroAlteradoBadge } from '../components/CadastroAlteradoBadge';
 import type { Emprestimo, FormaPagamento, Parcela } from '../types';
 
 function ModalPagamento({
@@ -27,7 +29,7 @@ function ModalPagamento({
 }) {
   const saldoDevedor = Number(parcela.valorAtualizado) - Number(parcela.valorPago);
   const [valorPago, setValorPago] = useState(saldoDevedor.toFixed(2));
-  const [dataPagamento, setDataPagamento] = useState(new Date().toISOString().slice(0, 16));
+  const [dataPagamento, setDataPagamento] = useState(() => agoraLocalInput());
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento>('PIX');
   const [observacao, setObservacao] = useState('');
   const [arquivo, setArquivo] = useState<File | null>(null);
@@ -273,6 +275,7 @@ export default function EmprestimoDetalhe() {
             <Link to={`/clientes/${emprestimo.clienteId}`} className="text-brand-600 dark:text-brand-200 hover:underline">
               {emprestimo.cliente?.nomeCompleto}
             </Link>
+            <CadastroAlteradoBadge data={emprestimo.cliente?.dadosAlteradosEm} />
             {' · '}
             {tipoContratoLabel[emprestimo.tipoContrato] ?? emprestimo.tipoContrato}
             {emprestimo.pacote && ` · Pacote: ${emprestimo.pacote.nome}`}

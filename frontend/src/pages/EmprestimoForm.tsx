@@ -3,12 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { PageHeader } from '../components/PageHeader';
 import { ClienteSearchSelect } from '../components/ClienteSearchSelect';
-import { formatMoeda, tipoContratoLabel, tipoJurosLabel } from '../lib/format';
+import { formatMoeda, hojeLocalISO, tipoContratoLabel, tipoJurosLabel } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import { IconShield } from '../components/icons';
 import type { Cliente, Emprestimo, FormaPagamento, PacoteEmprestimo } from '../types';
-
-const hoje = new Date().toISOString().slice(0, 10);
 
 const campo =
   'w-full rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none';
@@ -48,7 +46,7 @@ export default function EmprestimoForm() {
   const [emprestimoOrigem, setEmprestimoOrigem] = useState<Emprestimo | null>(null);
   const [pacotes, setPacotes] = useState<PacoteEmprestimo[]>([]);
   const [pacoteId, setPacoteId] = useState('');
-  const [dataContratacao, setDataContratacao] = useState(hoje);
+  const [dataContratacao, setDataContratacao] = useState(() => hojeLocalISO());
   const [primeiroVencimento, setPrimeiroVencimento] = useState('');
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento>('PIX');
   const [observacoes, setObservacoes] = useState('');

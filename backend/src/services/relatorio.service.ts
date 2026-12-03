@@ -117,6 +117,7 @@ export async function relatorioInadimplencia(): Promise<TabelaRelatorio> {
       { chave: 'vencimento', titulo: 'Vencimento', peso: 0.8, formato: 'data' },
       { chave: 'diasAtraso', titulo: 'Dias de atraso', peso: 0.8, formato: 'numero' },
       { chave: 'valorAtualizado', titulo: 'Valor atualizado', peso: 1, formato: 'moeda' },
+      { chave: 'saldoDevedor', titulo: 'Saldo devedor', peso: 1, formato: 'moeda' },
     ],
     linhas: parcelas.map((p) => {
       const cliente = descriptografarCliente(p.emprestimo.cliente);
@@ -128,6 +129,8 @@ export async function relatorioInadimplencia(): Promise<TabelaRelatorio> {
         vencimento: p.dataVencimento,
         diasAtraso: p.diasAtraso,
         valorAtualizado: p.valorAtualizado,
+        // Parcela atrasada pode ter pagamento parcial — o que falta cobrar é o saldo.
+        saldoDevedor: Number(p.valorAtualizado) - Number(p.valorPago),
       };
     }),
   };
